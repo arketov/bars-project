@@ -100,9 +100,12 @@
 <ContextMenu />
 {#if followLink.pending}<MissingLinkDialog />{/if}
 
-{#if app.toast}
-  <div class="toast" class:bad={app.toast.bad} role="status">{app.toast.text}</div>
-{/if}
+<!-- Живая область стоит постоянно, а сообщение каждый вызов создаётся заново: так повтор виден и с тем же текстом. -->
+<div role="status">
+  {#key app.toast}
+    {#if app.toast}<div class="toast" class:bad={app.toast.bad}>{app.toast.text}</div>{/if}
+  {/key}
+</div>
 
 <style>
   /* Настройки — отдельный экран поверх рабочей области, как раньше; раскладка под ним не трогается. */

@@ -184,6 +184,7 @@ class App {
   #runningSearch: string | null = null;
   /** Сообщение внизу окна: результат действия или ошибка. */
   toast = $state<{ text: string; bad: boolean } | null>(null);
+  #toastTimer: ReturnType<typeof setTimeout> | undefined;
   notifications = $state<Notice[]>([]);
   models = $state<ModelsInfoOutput | null>(null);
   #notifications = new NotificationCenter();
@@ -387,9 +388,8 @@ class App {
       this.publishNotifications();
     }
     this.toast = { text, bad };
-    setTimeout(() => {
-      if (this.toast?.text === text) this.toast = null;
-    }, 5000);
+    clearTimeout(this.#toastTimer);
+    this.#toastTimer = setTimeout(() => { this.toast = null; }, 5000);
   }
 
   async refresh(force: boolean): Promise<void> {

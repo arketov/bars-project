@@ -38,3 +38,18 @@ it("does not replace a newer project selection with a late notification response
   expect(app.current).toBe("newer"); expect(app.view).toBe("main");
   expect(app.toast?.text).toContain("переход отменён");
 });
+
+it("повторное сообщение живёт свои 5 с: таймер прежнего его не убирает", () => {
+  vi.useFakeTimers();
+  try {
+    app.flash("Путь скопирован");
+    const first = app.toast;
+    vi.advanceTimersByTime(4000);
+    app.flash("Путь скопирован");
+    expect(app.toast).not.toBe(first);
+    vi.advanceTimersByTime(4000);
+    expect(app.toast?.text).toBe("Путь скопирован");
+    vi.advanceTimersByTime(1000);
+    expect(app.toast).toBeNull();
+  } finally { vi.useRealTimers(); }
+});

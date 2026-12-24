@@ -74,6 +74,20 @@
     provide: (field) => EditorView.decorations.from(field),
   });
 
+  /** Строка, на которую перешли из структуры документа: подсветка без движения до таймера или первой правки. */
+  const setJump = StateEffect.define<number | null>();
+  const jumpField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(value, tr) {
+      for (const effect of tr.effects) {
+        if (effect.is(setJump)) return effect.value === null ? Decoration.none : Decoration.set([Decoration.line({ class: "cm-jump" }).range(effect.value)]);
+      }
+      return tr.docChanged ? Decoration.none : value;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  });
+  let jumpTimer: ReturnType<typeof setTimeout> | undefined;
+
   const style = HighlightStyle.define([
     { tag: [tags.heading1, tags.heading2, tags.heading3, tags.heading4, tags.heading5, tags.heading6], fontWeight: "700", color: "var(--text)" },
     { tag: tags.strong, fontWeight: "700" },
@@ -96,6 +110,7 @@
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { background: "var(--accent-soft)" },
     ".cm-hit": { background: "var(--accent-soft)" },
     ".cm-found-line": { borderLeft: "2px solid var(--accent)" },
+    ".cm-jump": { background: "var(--accent-soft)" },
     ".cm-found-label": { fontFamily: "var(--sans)", fontSize: "11px", color: "var(--accent-text)", padding: "3px 8px", borderLeft: "2px solid var(--accent)", background: "var(--accent-soft)" },
     ".cm-panels": { background: "var(--panel-2)", color: "var(--text)" },
     ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--line)" },
@@ -134,6 +149,15 @@
     const doc = view.state.doc;
     const info = doc.line(Math.min(Math.max(1, line), doc.lines));
     view.dispatch({ selection: { anchor: info.from }, effects: placement(info.from) });
+  }
+
+  /** Переход к заголовку: то же, что `scrollToLine`, и строка подсвечивается на 1,2 с. */
+  export function jumpToLine(line: number): void {
+    if (!view) return;
+    scrollToLine(line);
+    clearTimeout(jumpTimer);
+    view.dispatch({ effects: setJump.of(view.state.selection.main.head) });
+    jumpTimer = setTimeout(() => view?.dispatch({ effects: setJump.of(null) }), 1200);
   }
 
   export function focus(): void {
@@ -289,6 +313,7 @@
           EditorView.contentAttributes.of({ "aria-label": label }),
           editable.of([EditorState.readOnly.of(readonly), EditorView.editable.of(!readonly)]),
           hitField,
+          jumpField,
           theme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged || update.transactions.some((tr) => tr.annotation(external))) return;
@@ -298,7 +323,7 @@
         ],
       }),
     });
-    return () => view?.destroy();
+    return () => { clearTimeout(jumpTimer); view?.destroy(); };
   });
 
   $effect(() => {

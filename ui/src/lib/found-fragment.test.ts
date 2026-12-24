@@ -77,3 +77,32 @@ it("внешний текст снимает подпись, новый пере
   references.set("hit", { ...reference, first_line: 4, last_line: 4 }); flushSync(); await settle();
   expect(label()).toBe("строка 4 · найдено");
 });
+
+it("переход к строке подсвечивает её до таймера или правки, повторный переносит подсветку", () => {
+  vi.useFakeTimers();
+  try {
+    component = mount(Editor, { target: document.body, props: { text, oninput: vi.fn() } }); flushSync();
+    const editor = component as unknown as { jumpToLine(line: number): void };
+    const jumped = () => [...document.querySelectorAll(".cm-jump")].map(line => line.textContent);
+    editor.jumpToLine(2); expect(jumped()).toEqual(["Первая строка"]);
+    vi.advanceTimersByTime(800);
+    editor.jumpToLine(3); expect(jumped()).toEqual(["Вторая строка"]);
+    vi.advanceTimersByTime(800); expect(jumped()).toEqual(["Вторая строка"]);
+    vi.advanceTimersByTime(400); expect(jumped()).toEqual([]);
+    editor.jumpToLine(2);
+    view().dispatch({ changes: { from: view().state.doc.length, insert: "!" }, userEvent: "input.type" });
+    expect(jumped()).toEqual([]);
+  } finally { vi.useRealTimers(); }
+});
+
+it("переход из структуры в режиме рендера открывает исходник и подсвечивает заголовок, а не найденный отрывок", async () => {
+  const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 2, last_line: 3 };
+  vi.mocked(documentRead).mockResolvedValue({ status: "ok", text, revision: "r1", eol: "lf", bom: false, size: text.length, read_only: null });
+  component = mount(WorkspaceDocument, { target: document.body, props: { project: "C:/fragment", hit: reference, initial: { hit: reference, title: "Документ", text, missing: false } } });
+  flushSync(); await settle(); await settle();
+  document.querySelector<HTMLButtonElement>('[aria-label="Исходник / рендер"]')!.click(); await settle();
+  document.querySelector<HTMLButtonElement>('[title="Показать структуру"]')?.click(); flushSync();
+  document.querySelector<HTMLButtonElement>('[data-menu-kind="heading"]')!.click(); await settle();
+  expect(document.querySelector(".cm-jump")?.textContent).toBe("# Документ");
+  expect(view().state.selection.main.head).toBe(0);
+});

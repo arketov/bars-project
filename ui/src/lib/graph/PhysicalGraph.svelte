@@ -56,7 +56,7 @@
   let queryDepth = $state(DEFAULT_DEPTH);
   let queryBudget = $state({ ...QUERY_BUDGET });
   /** Поиск, для которого вид уже включался, и поиск, из которого пользователь вернулся в общий вид. */
-  let generalState: { positions: ReturnType<Layout["save"]>; camera: Camera; w: number; h: number; selection: Target; expanded: Record<number, number>; stopped: boolean } | null = null;
+  let generalState: { positions: ReturnType<Layout["save"]>; camera: Camera; w: number; h: number; selection: Target; expanded: Record<number, number>; stopped: boolean; top: number } | null = null;
   let packageIndex = $state<number | null>(null);
   let queryKey = "";
   let queryOff = $state("");
@@ -109,6 +109,14 @@
   let palette = $state.raw<Palette | null>(null);
   let cam: Camera = { x: 0, y: 0, k: 1 };
   let fitted = false;
+  /** Верхний край холста внутри панели: по нему видно, что над картой появилась или исчезла полоса. */
+  let stageTop = 0;
+  /** Раскладка с нуля заказана, а готовые координаты ещё не пришли: в узлах рассев, холст держит прежний кадр. */
+  let awaitingLayout = false;
+  /** На холсте уже была карта этого проекта; до первого кадра держать нечего. */
+  let painted = false;
+  /** Узел, который надо поставить в центр, когда придут координаты; жест или выбор пользователя это отменяет. */
+  let pendingFocus: number | null = null;
   /** После первой раскладки камера сама вписывает растущий граф, пока пользователь её не тронул (не дольше AUTO_FIT_MS). */
   let autoFitSince = 0;
   let lastAutoFit = 0;
@@ -246,17 +254,21 @@
       if (generation !== queryEpoch || path !== project() || queryInput()?.id !== input.id || queryOff === input.id) return;
       const built = acceptQuerySlice(server, input);
       if (queryBuilt?.info.id === input.id && (queryBuilt.info.changedSnapshot || queryBuilt.slice.snapshot !== built.slice.snapshot)) built.info.changedSnapshot = true;
-      const positions = !fresh ? layout?.save() : undefined;
+      // Пока раскладка с нуля не пришла, в узлах рассев: сохранять такие места нечего.
+      const relay = fresh || awaitingLayout;
+      const positions = !relay ? layout?.save() : undefined;
+      const edgeKey = selectedEdgeKey();
       const selectedId = selected?.type === "node" ? slice.nodes[selected.index]?.id : undefined;
       const selectedPath = selected?.type === "node" ? slice.nodes[selected.index]?.path : undefined;
       layout?.clear();
       queryBuilt = built;
       queryRequestKey = key;
       compose();
-      rebuild(fresh ? 0.9 : 0.5, fresh);
+      rebuild(relay ? 0.9 : 0.5, relay);
       if (positions) layout?.restore(positions);
       selected = selectedId ? { type: "node", index: slice.nodes.findIndex(n => n.id === selectedId || (!!selectedPath && n.path === selectedPath)) } : null;
       if (selected?.type === "node" && selected.index < 0) selected = null;
+      if (edgeKey) selected = findEdge(edgeKey);
     } catch (error) {
       if (generation !== queryEpoch || path !== project() || queryInput()?.id !== input.id || queryOff === input.id) return;
       queryError = `Граф запроса не обновлён: ${error instanceof Error ? error.message : String(error)}`;
@@ -265,9 +277,9 @@
     }
   }
 
-  /** Запоминает общий вид (места узлов, камеру, выбор): к нему возвращает «Общий вид». Уже запомненный не перезаписывается. */
+  /** Запоминает общий вид (места узлов, камеру, выбор): к нему возвращает «Общий вид». Уже запомненный не перезаписывается, а рассев до готовой раскладки не запоминается. */
   function saveGeneral() {
-    if (!generalState && layout) generalState = { positions: layout.save(), camera: { ...cam }, w: size.w, h: size.h, selection: selected ? { ...selected } : null, expanded: { ...expanded }, stopped };
+    if (!generalState && layout && !awaitingLayout) generalState = { positions: layout.save(), camera: { ...cam }, w: size.w, h: size.h, selection: selected ? { ...selected } : null, expanded: { ...expanded }, stopped, top: stageTop };
   }
 
   function enterQuery() {
@@ -281,14 +293,18 @@
     queryDepth = DEFAULT_DEPTH;
     queryBudget = { ...QUERY_BUDGET };
     selected = null;
+    pendingFocus = null;
     void requestQuery(true);
     if (query) announce(`Запрос «${query.text}»: ${query.results.length} результатов, окружение глубины ${queryDepth}`);
   }
 
   function restoreGeneral() {
+    // Места и камеру возвращает сам вид: ответа раскладки здесь ждать нечего (`restore` отменяет запуск).
+    awaitingLayout = false;
+    pendingFocus = null;
     layout?.clear();
     compose();
-    if (!generalState) { rebuild(0.6); return; }
+    if (!generalState) { rebuild(0.6, true); return; }
     const saved = generalState;
     generalState = null;
     expanded = saved.expanded;
@@ -296,7 +312,7 @@
     stopped = saved.stopped;
     layout?.setGraph(visibleNodes(), visibleEdges(), owner);
     layout?.restore(saved.positions);
-    cam = { ...saved.camera, x: saved.camera.x + (size.w - saved.w) / 2, y: saved.camera.y + (size.h - saved.h) / 2 };
+    cam = { ...saved.camera, x: saved.camera.x + (size.w - saved.w) / 2, y: saved.camera.y + (saved.h && size.h ? verticalShift(saved, { h: size.h, top: stageTop }) : (size.h - saved.h) / 2) };
     autoFitSince = 0;
     camTarget = null;
     revision++;
@@ -376,6 +392,24 @@
     rebuild(0.35);
   }
 
+  /** Выбранная связь по виду и идентификаторам узлов: номера рёбер и узлов между срезами не сохраняются. */
+  function selectedEdgeKey(): string | null {
+    const e = selected?.type === "edge" ? slice.edges[selected.id] : undefined;
+    return e ? edgeKeyOf(e) : null;
+  }
+
+  /** Направление есть только у ссылки; у остальных связей порядок концов не важен. */
+  function edgeKeyOf(e: GEdge): string {
+    const ends = [slice.nodes[e.a].id, slice.nodes[e.b].id];
+    if (e.kind !== "markdown_link") ends.sort();
+    return JSON.stringify([e.kind, ...ends]);
+  }
+
+  function findEdge(key: string): Target {
+    const edge = visibleEdges().find((e) => edgeKeyOf(e) === key);
+    return edge ? { type: "edge", id: edge.id } : null;
+  }
+
   function visibleEdges(nodes = visibleNodes()): GEdge[] {
     const set = new Set(nodes.map((n) => n.index));
     return slice.edges.filter((e) => kinds[e.kind] && passes(e) && !(mini && e.kind === "chunk_similarity") && set.has(e.a) && set.has(e.b) && (!queryShape?.edgeIds || e.kind === "query_result" || queryShape.edgeIds.has(e.id)) && (!localShape || localShape.edgeIds.has(e.id)));
@@ -386,7 +420,9 @@
     if (!layout) return;
     const nodes = visibleNodes();
     layout.setGraph(nodes, visibleEdges(nodes), owner);
-    if (fresh) {
+    // Новый набор отменяет ответ прежнего: пока раскладка с нуля не пришла, она заказывается заново.
+    if (fresh || awaitingLayout) {
+      awaitingLayout = nodes.length > 0;
       layout.reseed();
       // Остановка и reduced motion: раскладка считается сразу, без анимации; иначе — подготовка без показа (первые
       // шаги из рассева самые резкие) и дальше спокойное движение.
@@ -425,8 +461,15 @@
   }
 
   /** Порция координат от worker: пока раскладка новая и камеру не трогали, граф вписывается по мере роста. */
-  function onPositions(_settled: boolean) {
+  function onPositions(settled: boolean) {
+    if (awaitingLayout) {
+      // Шаг физики, успевший раньше расчёта, ещё близок к рассеву.
+      if (!settled) return;
+      awaitingLayout = false;
+    }
     revision++;
+    // До автовписывания: фокус на узле его отменяет.
+    applyFocus();
     if (autoFitSince && size.w > 1 && layout?.nodes.length) {
       const now = performance.now();
       const idle = !layout.active || reduced || stopped;
@@ -504,6 +547,7 @@
 
   function paint() {
     if (!canvas || !layout || !palette || size.w < 2) return;
+    if (awaitingLayout && painted) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       rendererError = "Canvas недоступен: карта заменена списком.";
@@ -515,11 +559,43 @@
       w: size.w, h: size.h, dpr: window.devicePixelRatio || 1, cam, nodes: layout.nodes, links: layout.links, palette, kinds,
       highlighted: packageEdges(), selected, hovered, related: related(), marked: markedNodes(), groups, mini, modules: moduleMap, assigned, focus: isLocal() ? localCenter() : null, overlay, subgraph: marks,
     };
+    // Присваивание размера стирает холст, поэтому только здесь, перед отрисовкой.
+    const width = Math.max(1, Math.round(size.w * scene.dpr));
+    const height = Math.max(1, Math.round(size.h * scene.dpr));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     draw(ctx, scene);
+    if (layout.nodes.length) painted = true;
+  }
+
+  /** Насколько сдвинуть камеру по вертикали: размер окна центрирует, а полоса над картой не двигает узлы на экране. */
+  function verticalShift(from: { h: number; top: number }, to: { h: number; top: number }): number {
+    return (to.top + to.h - from.top - from.h) / 2 - (to.top - from.top);
+  }
+
+  /** Центр на узле: сразу, если координаты готовы, иначе после расчёта раскладки. */
+  function focusNode(index: number) {
+    pendingFocus = index;
+    camTarget = null;
+    applyFocus();
+  }
+
+  function applyFocus() {
+    if (pendingFocus === null || awaitingLayout || size.w <= 1) return;
+    const p = layout?.get(pendingFocus);
+    pendingFocus = null;
+    if (!p) return;
+    const k = Math.max(cam.k, 1.1);
+    autoFitSince = 0;
+    camTarget = null;
+    fitted = true;
+    cam = { k, x: size.w / 2 - p.x * k, y: size.h / 2 - p.y * k };
+    schedule();
   }
 
   function fit(auto = false) {
     if (!auto) {
+      pendingFocus = null;
       autoFitSince = 0;
       camTarget = null;
     }
@@ -538,7 +614,7 @@
     const pad = mini ? 14 : 36;
     const k = Math.min(1.6, Math.max(0.12, Math.min((size.w - pad * 2) / Math.max(40, b.x1 - b.x0), (size.h - pad * 2) / Math.max(40, b.y1 - b.y0))));
     const target = { k, x: size.w / 2 - ((b.x0 + b.x1) / 2) * k, y: size.h / 2 - ((b.y0 + b.y1) / 2) * k };
-    if (auto && fitted) camTarget = target;
+    if (auto && fitted && !reduced) camTarget = target;
     else {
       cam = target;
       camTarget = null;
@@ -548,6 +624,7 @@
   }
 
   function zoomAt(factor: number, sx = size.w / 2, sy = size.h / 2) {
+    pendingFocus = null;
     autoFitSince = 0;
     camTarget = null;
     const k = Math.min(6, Math.max(0.1, cam.k * factor));
@@ -558,8 +635,11 @@
 
   function setStopped(value: boolean) {
     stopped = value;
-    if (value) layout?.cool();
-    else layout?.reheat(0.3);
+    if (value) {
+      layout?.cool();
+      // `cool` отбрасывает ответ заказанной раскладки: она считается заново без движения.
+      if (awaitingLayout) layout?.settle(600, true);
+    } else layout?.reheat(0.3);
     motion = reduced ? "reduced" : value ? "stopped" : "idle";
     schedule();
   }
@@ -638,6 +718,7 @@
       if (target?.type === "node") pickPathEnd(target.index);
       return;
     }
+    pendingFocus = null;
     selected = target;
     if (target?.type === "node") notice = "";
     schedule();
@@ -691,6 +772,7 @@
     if (drag) {
       if (Math.hypot(sx - drag.sx, sy - drag.sy) > 3) drag.moved = true;
       if (!drag.moved) return;
+      pendingFocus = null;
       if (drag.mode === "pan") {
         autoFitSince = 0;
         camTarget = null;
@@ -951,6 +1033,7 @@
     dropOverlay();
     if (query) leaveQuery();
     saveGeneral();
+    pendingFocus = null;
     expanded = {};
     localView = { center: index, depth: 1, step: 0 };
     selected = { type: "node", index };
@@ -1400,6 +1483,7 @@
     try {
       const server = await loadPhysical(path, request);
       if (id !== epoch || path !== project()) return;
+      const edgeKey = selectedEdgeKey();
       base = store.apply(server);
       compose();
       loaded = true;
@@ -1415,7 +1499,7 @@
       if (Object.keys(alive).length !== Object.keys(expanded).length) expanded = alive;
       const picked = selected;
       if (picked?.type === "node" && !visibleNodes().some((n) => n.index === picked.index)) selected = null;
-      else if (picked?.type === "edge") selected = null;
+      else if (picked?.type === "edge") selected = edgeKey ? findEdge(edgeKey) : null;
       rebuild(reason === "open" ? 0.9 : 0.45, reason === "open");
     } catch (error) {
       if (id !== epoch || path !== project()) return;
@@ -1503,6 +1587,9 @@
     status = null;
     fitted = false;
     stopped = false;
+    awaitingLayout = false;
+    painted = false;
+    pendingFocus = null;
     limits = { ...INITIAL_LIMITS };
     if (!path) return;
     void load("open");
@@ -1631,17 +1718,18 @@
     hostObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(([entry]) => {
       const w = Math.floor(entry.contentRect.width);
       const h = Math.floor(entry.contentRect.height);
-      // Размер панели меняет окно просмотра, но не вписывает граф заново.
-      if (fitted) cam = { ...cam, x: cam.x + (w - size.w) / 2, y: cam.y + (h - size.h) / 2 };
+      const top = stage.offsetTop;
+      // Размер панели меняет окно просмотра, но не вписывает граф заново. Ширина та же — значит, по высоте
+      // могла измениться полоса над картой; смена ширины центрирует, как смена размера окна.
+      if (fitted) cam = { ...cam, x: cam.x + (w - size.w) / 2, y: cam.y + (w === size.w ? verticalShift({ h: size.h, top: stageTop }, { h, top }) : (h - size.h) / 2) };
       size = { w, h };
-      if (canvas) {
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.max(1, Math.round(w * dpr));
-        canvas.height = Math.max(1, Math.round(h * dpr));
-      }
+      stageTop = top;
       if (!fitted && w > 1 && h > 1 && layout?.nodes.length) {
         fit(true);
       }
+      applyFocus();
+      // Тот же кадр: смена размера холста не должна показывать пустую карту. Физику это не будит.
+      if (!hidden) paint();
       schedule();
     });
     hostObserver?.observe(stage);
@@ -1726,11 +1814,7 @@
       if (index === undefined || !layout?.get(index)) return;
       app.graphFocus = null;
       selected = { type: "node", index };
-      const p = layout.get(index)!;
-      autoFitSince = 0;
-      camTarget = null;
-      fitted = true;
-      if (size.w > 1) cam = { k: Math.max(cam.k, 1.1), x: size.w / 2 - p.x * Math.max(cam.k, 1.1), y: size.h / 2 - p.y * Math.max(cam.k, 1.1) };
+      focusNode(index);
       schedule();
     });
   });
@@ -1747,12 +1831,7 @@
       openedOnObject = true;
       if (index === undefined) return;
       selected = { type: "node", index };
-      const p = layout!.get(index)!;
-      const k = Math.max(cam.k, 1.1);
-      autoFitSince = 0;
-      camTarget = null;
-      fitted = true;
-      if (size.w > 1) cam = { k, x: size.w / 2 - p.x * k, y: size.h / 2 - p.y * k };
+      focusNode(index);
       schedule();
     });
   });
@@ -1875,8 +1954,6 @@
 {/snippet}
 
 <div class="pgw" bind:this={host} use:commandAdapter={graphCommands()}>
-{#if queryLoading}<p role="status">Строится граф запроса…</p>{/if}
-{#if queryError}<p role="alert">{queryError}</p>{/if}
 <div class="pg" class:mini role="region" aria-label={mini ? "Мини-граф" : "Физический граф проекта"} data-mode={mode} data-motion={motion} data-nodes={nodeCount} data-links={linkCount} data-loaded={loaded}>
   {#if !mini}
     <div class="top">
@@ -2243,6 +2320,9 @@
         </ul>
       </div>
     {/if}
+    <!-- Поверх карты и списка: служебные строки запроса не двигают панель. -->
+    {#if queryLoading}<p class="qnote wait" role="status">Строится граф запроса…</p>{/if}
+    {#if queryError}<p class="qnote" role="alert">{queryError}</p>{/if}
   </div>
 
   {#if !mini}
@@ -2577,6 +2657,8 @@
   .qplate.dashed { border-style: dashed; }
   .qplate button { white-space: nowrap; }
   .qplate .qt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qnote { position: absolute; right: 8px; bottom: 28px; max-width: min(360px, calc(100% - 16px)); max-height: 50%; overflow: auto; margin: 0; padding: 4px 8px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--panel); box-shadow: var(--shadow); font-size: var(--fs-sm); user-select: text; z-index: 3; }
+  .qnote.wait { pointer-events: none; }
   .banner .more { border: 1px solid var(--line-2); background: var(--panel); border-radius: var(--r-xs); padding: 1px 8px; font-size: var(--fs-sm); }
   .stage { grid-column: 1; grid-row: 2; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--panel); }
   .pg.mini .stage { flex: 1; }

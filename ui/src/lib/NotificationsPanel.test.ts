@@ -64,3 +64,31 @@ it("называет проект именем, а путь оставляет �
   expect(subject.textContent).toBe("ai-bots");
   expect(subject.title).toBe("C:\work\ai-bots");
 });
+
+it("прочитанная строка остаётся тем же элементом: полоса гаснет переходом", async () => {
+  app.notifications = [{ id: "same", title: "Проверка", text: "Готово", active: false, bad: false, unread: true, percent: null }];
+  const target = document.createElement("div"); document.body.append(target);
+  components.push(mount(Notifications, { target })); flushSync();
+  target.querySelector("button")!.click(); await tick(); flushSync();
+  const row = target.querySelector("article")!;
+  app.notifications = app.notifications.map(n => ({ ...n, unread: false })); flushSync();
+  expect(target.querySelector("article")).toBe(row);
+  expect(row.classList.contains("unread")).toBe(false);
+});
+
+it("прочитанная строка не наблюдается: отметка не заводит наблюдателей по кругу", async () => {
+  let observers = 0;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor() { observers += 1; }
+    observe() {} disconnect() {}
+  });
+  app.notifications = [{ id: "one", title: "Проверка", text: "Готово", active: false, bad: false, unread: true, percent: null }];
+  const target = document.createElement("div"); document.body.append(target);
+  components.push(mount(Notifications, { target })); flushSync();
+  target.querySelector("button")!.click(); await tick(); flushSync();
+  const before = observers;
+  expect(before).toBeGreaterThan(0);
+  app.notifications = app.notifications.map(n => ({ ...n, unread: false })); flushSync();
+  app.notifications = app.notifications.map(n => ({ ...n })); flushSync();
+  expect(observers).toBe(before);
+});

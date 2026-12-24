@@ -75,6 +75,7 @@ afterEach(async () => {
   app.windowVisibility(true);
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("native hiding pauses layout and status without document.visibilitychange", async () => {
@@ -485,6 +486,8 @@ it("ошибка нового среза видна, предыдущий гра
   const depth = target.querySelector<HTMLButtonElement>('.qbar [role="radio"][aria-checked="false"]')!;
   depth.click(); await settle();
   expect(target.querySelector('[role="alert"]')?.textContent).toContain("снимок графа устарел");
+  // Строка лежит поверх карты, а не колонкой рядом с панелью.
+  expect(target.querySelector('.stage [role="alert"]')).not.toBeNull();
   expect(target.querySelector(".qbar")?.textContent).toContain("сохранённый запрос");
 });
 it("возврат к уже загруженной глубине отменяет поздний ответ новой глубины", async () => {
@@ -790,4 +793,59 @@ it("Shift+F10 на карте открывает меню выбранного �
   window.removeEventListener("contextmenu", listen);
   expect(seen).toHaveLength(1);
   expect(seen[0]).toMatch(/^docs\//);
+});
+
+/** jsdom не раскладывает страницу: размер и верх холста задаются вручную, отрисовка читается по вызовам `arc`. */
+function fakeStage() {
+  let resize: ResizeObserverCallback = () => {};
+  let top = 0;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { resize = callback; }
+    observe() {} unobserve() {} disconnect() {}
+  });
+  const arcs: [number, number][] = [];
+  const context = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (store, key) => (key === "arc" ? (x: number, y: number) => arcs.push([x, y]) : key === "clearRect" ? () => (arcs.length = 0) : key in store ? store[key] : () => ({ width: 0, addColorStop() {} })),
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  return {
+    arcs,
+    size(height: number, offsetTop: number) {
+      top = offsetTop;
+      Object.defineProperty(target.querySelector(".stage")!, "offsetTop", { get: () => top, configurable: true });
+      resize([{ contentRect: { width: 800, height } } as ResizeObserverEntry], {} as ResizeObserver);
+    },
+  };
+}
+
+it("открытый документ стоит в центре карты по координатам после раскладки, а не рассева", async () => {
+  const stage = fakeStage();
+  // Без подтверждения кадра порция расчёта — единственная: после неё узлы не двигаются.
+  vi.spyOn(Layout.prototype, "frameDone").mockImplementation(() => {});
+  app.activeDocument = "docs/features/doc-04.md";
+  component = mount(PhysicalGraph, { target });
+  flushSync();
+  stage.size(600, 0);
+  await settle();
+  expect(stage.arcs.some(([x, y]) => Math.abs(x - 400) < 0.01 && Math.abs(y - 300) < 0.01)).toBe(true);
+});
+
+it("полоса над картой не двигает узлы на экране, холст перерисован в том же вызове", async () => {
+  const stage = fakeStage();
+  component = mount(PhysicalGraph, { target });
+  flushSync();
+  stage.size(600, 0);
+  await settle();
+  target.querySelector<HTMLButtonElement>('[aria-label="Остановить движение"]')!.click();
+  await settle();
+  // Повторный тот же размер перерисовывает сразу: снимок отвечает последним координатам.
+  stage.size(600, 0);
+  const before = stage.arcs.map(([x, y]) => [x, y]);
+  expect(before.length).toBeGreaterThan(0);
+  stage.size(559, 41);
+  expect(stage.arcs).toHaveLength(before.length);
+  stage.arcs.forEach(([x, y], i) => {
+    expect(x).toBeCloseTo(before[i][0], 5);
+    expect(y + 41).toBeCloseTo(before[i][1], 5);
+  });
 });

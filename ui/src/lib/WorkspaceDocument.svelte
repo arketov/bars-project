@@ -202,7 +202,12 @@
     event.preventDefault();
     void command.run();
   }
-  function goToHeading(line: number) { source = true; void tick().then(() => scroll(line)); }
+  /** Переход из рендера ждёт редактор: его выполняет прокрутка после смены режима вместо прокрутки к отрывку. */
+  let pendingHeading = 0;
+  function goToHeading(line: number) {
+    if (source) editor?.jumpToLine(line);
+    else { pendingHeading = line; source = true; }
+  }
   /** Команды строки структуры (меню и список действий): переход и ссылка `[[Документ#Заголовок]]`. */
   const headingCommands = (heading: { line: number; label: string }) => ({
     "heading.goTo": { run: () => goToHeading(heading.line) },
@@ -218,7 +223,13 @@
   // «Открыть раздел» из выдачи: слова запроса подсвечиваются в отрисованном разделе (в исходнике подсвечиваются строки).
   $effect(() => { void html; const terms = hit.terms; if (terms) void tick().then(() => { const section = body?.querySelector("#hit"); if (section) markTerms(section, terms); }); });
   // Прокрутка к отрывку при открытии, смене режима и нового отрывка; правки текста её не двигают.
-  $effect(() => { void source; void hit.first_line; void doc; void tick().then(() => scroll(hit.first_line)); });
+  $effect(() => {
+    void source; void hit.first_line; void doc;
+    void tick().then(() => {
+      if (source && pendingHeading) { editor?.jumpToLine(pendingHeading); pendingHeading = 0; }
+      else scroll(hit.first_line);
+    });
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions: клавиши всплывают из редактора и элементов документа. -->

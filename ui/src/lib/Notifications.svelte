@@ -16,6 +16,8 @@
     let observer: IntersectionObserver | undefined;
     function watch(value: Notice) {
       observer?.disconnect();
+      // Прочитанная строка не наблюдается: иначе каждая отметка пересоздаёт наблюдателей и отмечает снова.
+      if (!value.unread) return;
       const version = app.notificationVersion(value.id);
       if (typeof IntersectionObserver === "undefined") return;
       observer = new IntersectionObserver(entries => {
@@ -113,11 +115,12 @@
   header b { font-size: var(--fs-lg); }
   nav { display: flex; justify-content: space-between; padding: 4px 8px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
   .list { overflow: auto; min-height: 0; overscroll-behavior: contain; }
-  article { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; border-left: 3px solid transparent; }
+  article { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; border-left: 3px solid transparent; transition: border-left-color var(--motion-dialog) var(--ease-out) 1.2s; }
   .notice-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-md); color: var(--accent-text); background: var(--accent-soft); }
   .notice-icon.ok { color: var(--good-text); background: var(--good-soft); } .bad .notice-icon { color: var(--bad); background: var(--bad-soft); }
   .notice-icon.warn { color: var(--mid-text); background: var(--mid-soft); }
-  article.unread { border-left-color: var(--accent); } article.bad { background: color-mix(in srgb, var(--bad) 5%, var(--panel)); }
+  /* Полоса непрочитанного появляется сразу, а после прочтения держится 1,2 с: иначе при открытии панели её не увидеть. */
+  article.unread { border-left-color: var(--accent); transition: none; } article.bad { background: color-mix(in srgb, var(--bad) 5%, var(--panel)); }
   .heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .status, time, small { color: var(--muted); font-size: var(--fs-xs); } .status { flex-shrink: 0; }
   .subject { margin-top: 4px; font-weight: 600; line-height: 1.4; }
