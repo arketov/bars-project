@@ -7,6 +7,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { app } from './app.svelte';
+  import Icon from './Icon.svelte';
   let dialog: HTMLDialogElement, input: HTMLInputElement;
   let opened = $state(false), query = $state(''), index = $state(0), title = $state('Список действий'), choices = $state<Choice[]>([]);
   let previous: HTMLElement | null = null;
@@ -39,13 +40,13 @@
 </script>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={dialog} aria-label={title} onkeydown={key} oncancel={(e) => { e.preventDefault(); close(); }}>
-  <header><b>{title}</b><button aria-label="Закрыть список действий" onclick={() => close()}>×</button></header>
+  <header><b>{title}</b><button aria-label="Закрыть список действий" onclick={() => close()}><Icon name="close" size={14} /></button></header>
   <input bind:this={input} bind:value={query} oninput={() => index = 0} aria-label="Найти команду" placeholder="Название или категория" aria-activedescendant={rows[index] ? `command-${index}` : undefined} aria-controls="command-rows" />
   <div class="rows" id="command-rows" role="listbox" aria-label="Команды">
-    {#each rows as choice, i}<button id={`command-${i}`} data-choice={i} role="option" aria-selected={i === index} aria-disabled={!!choice.reason} class:selected={i === index} onclick={() => void execute(choice)}><span>{choice.title}<small>{choice.reason}</small></span><kbd>{choice.hint ?? ''}</kbd></button>{/each}
+    {#each rows as choice, i}<button id={`command-${i}`} data-choice={i} role="option" aria-selected={i === index} aria-disabled={!!choice.reason} class:selected={i === index} onclick={() => void execute(choice)}><span>{choice.title}<small>{choice.reason}</small></span>{#if choice.hint && choice.hint !== 'Не назначено'}<kbd>{choice.hint}</kbd>{/if}</button>{/each}
     {#if !rows.length}<p>Команды не найдены</p>{/if}
   </div>
 </dialog>
 <style>
-  dialog { width:min(640px,calc(100vw - 32px)); max-height:70vh; margin:12vh auto auto; padding:10px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; font-size:12px; } dialog::backdrop { background:#0005; } header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; } header button { border:0; background:transparent; color:var(--muted); font-size:15px; padding:2px 8px; } header button:hover { color:var(--text); } input { width:100%; box-sizing:border-box; font:inherit; padding:8px; border:1px solid var(--line-2); border-radius:8px; background:var(--panel-2); color:var(--text); } .rows { overflow:auto; max-height:48vh; margin-top:8px; } .rows button { display:flex; justify-content:space-between; gap:12px; width:100%; text-align:left; padding:7px; border:0; background:transparent; color:inherit; font:inherit; } .rows button.selected { background:var(--active-bg,var(--line)); } [aria-disabled=true] { opacity:.55; } small { display:block; color:var(--muted); } kbd { white-space:nowrap; }
+  dialog { width:min(640px,calc(100vw - 32px)); max-height:70vh; margin:12vh auto auto; padding:10px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:var(--r-md); font-size:var(--fs-sm); } dialog::backdrop { background:#0005; } header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; } header button { border:0; background:transparent; color:var(--muted); font-size:var(--fs-lg); padding:2px 8px; } header button:hover { color:var(--text); } input { width:100%; box-sizing:border-box; font:inherit; padding:8px; border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--panel-2); color:var(--text); } input:focus { outline:none; border-color:var(--accent); background:var(--panel); box-shadow:0 0 0 3px var(--accent-soft); } .rows { overflow:auto; max-height:48vh; margin-top:8px; } .rows button { display:flex; justify-content:space-between; gap:12px; width:100%; text-align:left; padding:7px; border:0; background:transparent; color:inherit; font:inherit; border-radius:var(--r-sm); } .rows button.selected { background:var(--active-bg,var(--line)); } [aria-disabled=true] { opacity:.55; } small { display:block; color:var(--muted); } kbd { white-space:nowrap; }
 </style>

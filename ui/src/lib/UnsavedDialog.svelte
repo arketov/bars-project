@@ -44,11 +44,11 @@
 <style>
   .backdrop { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; display: grid; place-items: center; background: rgb(0 0 0 / 0.35); }
   .backdrop::backdrop { background: transparent; }
-  .box { width: min(460px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
-  h2 { margin: 0 0 6px; font-size: 14px; } p { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+  .box { width: min(460px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+  h2 { margin: 0 0 6px; font-size: var(--fs-md); } p { margin: 0 0 8px; font-size: var(--fs-sm); color: var(--muted); }
   ul { margin: 0 0 12px; padding: 0; list-style: none; } li { padding: 4px 0; border-top: 1px solid var(--line); }
-  b, small { display: block; overflow-wrap: anywhere; } b { font: 11.5px var(--mono); } small { font-size: 11.5px; color: var(--muted); }
+  b, small { display: block; overflow-wrap: anywhere; } b { font: var(--fs-sm) var(--mono); } small { font-size: var(--fs-sm); color: var(--muted); }
   .actions { display: flex; gap: 8px; justify-content: flex-end; }
-  button { padding: 5px 12px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--text); }
-  .primary { background: var(--accent); border-color: var(--accent); color: #fff; } .danger { color: var(--danger, #b3261e); }
+  button { padding: 5px 12px; border: 1px solid var(--line); border-radius: var(--r-xs); background: transparent; color: var(--text); }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .danger { color: var(--danger, #b3261e); }
 </style>

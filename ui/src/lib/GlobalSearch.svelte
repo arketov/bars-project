@@ -35,9 +35,9 @@
 </dialog>
 
 <style>
-  dialog { width:min(1000px,calc(100vw - 32px)); height:min(720px,calc(100vh - 32px)); max-width:none; max-height:none; margin:auto; padding:0; border:1px solid var(--line-2); border-radius:10px; background:var(--bg); color:var(--text); box-shadow:var(--shadow); overflow:hidden; }
+  dialog { width:min(1000px,calc(100vw - 32px)); height:min(720px,calc(100vh - 32px)); max-width:none; max-height:none; margin:auto; padding:0; border:1px solid var(--line-2); border-radius:var(--r-lg); background:var(--bg); color:var(--text); box-shadow:var(--shadow); overflow:hidden; }
   dialog::backdrop { background:#0005; }
-  .modal-controls { display:flex; align-items:center; gap:12px; height:28px; padding:0 10px; border-bottom:1px solid var(--line); background:var(--panel-2); font-size:12px; }
+  .modal-controls { display:flex; align-items:center; gap:12px; height:28px; padding:0 10px; border-bottom:1px solid var(--line); background:var(--panel-2); font-size:var(--fs-sm); }
   .close-search { margin-left:auto; display:flex; padding:2px; background:transparent; color:var(--muted); border:0; }
   .modal-body { height:calc(100% - 28px); display:flex; min-height:0; }
   .tree-host { width:240px; min-height:0; flex:none; background:var(--panel); border-right:1px solid var(--line); display:flex; }
@@ -49,6 +49,6 @@
     .modal-body { flex-direction:column; }
     .tree-host { display:none; width:100%; height:210px; border-bottom:1px solid var(--line); }
     .scope-open .tree-host { display:flex; }
-    .scope-toggle { display:block; font-size:12px; border:0; background:transparent; color:var(--muted); padding:2px 8px; }
+    .scope-toggle { display:block; font-size:var(--fs-sm); border:0; background:transparent; color:var(--muted); padding:2px 8px; }
   }
 </style>

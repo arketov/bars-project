@@ -72,12 +72,12 @@
 </section>
 
 <style>
-  .similar { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; font-size: 12px; overflow-wrap: anywhere; }
+  .similar { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .note, small { color: var(--muted); } p { margin: 6px 0; }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
   label { display: inline-flex; gap: 4px; align-items: center; margin-right: 8px; }
   input[type=number] { width: 100px; min-width: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 3px; }
-  button { color: var(--accent-text); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; margin: 3px 4px 3px 0; }
+  button { color: var(--accent-text); background: transparent; border: 1px solid var(--line); border-radius: var(--r-xs); padding: 3px 6px; margin: 3px 4px 3px 0; }
   article, .source { padding: 8px 0; border-top: 1px solid var(--line); }
   small, .path { display: block; } .path { text-align: left; }
   .text { max-height: 220px; overflow: auto; } .text :global(pre) { overflow-x: auto; }

@@ -156,11 +156,11 @@
         margin: 14px 0;
         padding: 16px;
         border: 1px solid var(--line);
-        border-radius: 12px;
+        border-radius: var(--radius);
         background: var(--panel);
     }
     h2 {
-        font-size: 16px;
+        font-size: var(--fs-lg);
         margin: 0 0 8px;
     }
     h3,
@@ -168,11 +168,11 @@
         overflow-wrap: anywhere;
     }
     h3 {
-        font-size: 14px;
+        font-size: var(--fs-md);
     }
     p,
     summary {
-        font-size: 12px;
+        font-size: var(--fs-sm);
     }
     article {
         border-top: 1px solid var(--line);
@@ -186,7 +186,7 @@
         overflow: auto;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
-        font-size: 12px;
+        font-size: var(--fs-sm);
     }
     details {
         margin: 10px 0;

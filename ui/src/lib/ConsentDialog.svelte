@@ -205,5 +205,5 @@
   dialog.overlay::backdrop { background: transparent; }
   /* Скрытый до showModal диалог получает @starting-style в момент открытия. */
   dialog.overlay:not([open]) { display: none; }
-  .total { font-size: 12.5px; margin: 8px 2px 0; }
+  .total { font-size: var(--fs-base); margin: 8px 2px 0; }
 </style>

@@ -426,19 +426,19 @@
 {/if}
 
 <style>
-  .cmenu { position: fixed; z-index: 90; display: flex; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.2); padding: 5px; }
+  .cmenu { position: fixed; z-index: 90; display: flex; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: 0 10px 30px rgba(0,0,0,.2); padding: 5px; }
   .primary { min-width: 180px; }
   .sub { min-width: 180px; border-left: 1px solid var(--line); margin-left: 4px; padding-left: 4px; }
   @media (max-width: 480px) { .cmenu { flex-direction: column; } .sub { border-left: 0; border-top: 1px solid var(--line); margin: 4px 0 0; padding: 4px 0 0; } }
-  .cmenu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; text-align: left; border: 0; background: none; padding: 4px 8px; border-radius: 6px; font-size: 12px; color: var(--text); }
+  .cmenu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; text-align: left; border: 0; background: none; padding: 4px 8px; border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--text); }
   .cmenu button:hover, .cmenu button:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
   .cmenu button.danger { color: var(--bad); }
   .cmenu button.danger:hover, .cmenu button.danger:focus-visible { background: var(--bad-soft); color: var(--bad); }
   .cmenu button[aria-disabled="true"] { color: var(--muted); opacity: .7; cursor: default; }
   .cmenu button[aria-disabled="true"]:hover, .cmenu button[aria-disabled="true"]:focus-visible { background: var(--panel-2); color: var(--muted); }
   .separator { height: 1px; background: var(--line); margin: 4px 2px; }
-  .shortcut { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .shortcut { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .reason { font-size: 11px; line-height: 1.5; color: var(--muted); padding: 6px 8px 4px; border-top: 1px solid var(--line); margin-top: 4px; }
-  .cmenu small { display: block; font-size: 11px; color: var(--muted); }
+  .reason { font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); padding: 6px 8px 4px; border-top: 1px solid var(--line); margin-top: 4px; }
+  .cmenu small { display: block; font-size: var(--fs-xs); color: var(--muted); }
 </style>

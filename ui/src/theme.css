@@ -3,14 +3,14 @@
 
 :root, [data-mode="light"] {
   --bg: #f5f4f6; --panel: #ffffff; --panel-2: #f8f7f9; --line: #e5e2e7; --line-2: #d4d0d8;
-  --text: #1d1a20; --muted: #67616c; --faint: #a09aa6;
+  --text: #1d1a20; --muted: #5c5661; --faint: #716b77;
   --accent: #d6336c; --accent-text: #b8245a; --accent-soft: #fde8ef; --on-accent: #ffffff;
   /* Палитра цветов документов и папок (Т-38); контраст со своим фоном панели не ниже 3:1. */
   --pal-red: #d04545; --pal-orange: #d9782a; --pal-amber: #b58a14; --pal-green: #2f9a5c; --pal-teal: #1f9a95; --pal-blue: #3f84cf; --pal-violet: #8059c9; --pal-pink: #d14a80; --pal-gray: #85808a;
 }
 [data-mode="dark"] {
   --bg: #131115; --panel: #1b181d; --panel-2: #211d23; --line: #2c282f; --line-2: #3a353e;
-  --text: #ece8ee; --muted: #988f9d; --faint: #665e6b;
+  --text: #ece8ee; --muted: #a9a0ae; --faint: #8b8391;
   --accent: #f0568c; --accent-text: #ff7aa6; --accent-soft: #3a1a27; --on-accent: #2a0814;
   --pal-red: #ec7070; --pal-orange: #f0a35c; --pal-amber: #e0bb45; --pal-green: #5cc287; --pal-teal: #46c1bb; --pal-blue: #6aa8ec; --pal-violet: #a98cea; --pal-pink: #ec79a6; --pal-gray: #8a8590;
 }
@@ -19,15 +19,20 @@
 :root, [data-mode="light"] {
   --good: #2b8a3e; --good-soft: #e6f4ea; --mid: #b7791f; --mid-soft: #fbf1dc;
   --low: #7a7f86; --low-soft: #eceef0; --bad: #c92a2a; --bad-soft: #fdeaea;
+  --good-text: #23773a; --mid-text: #8a5a12; --low-text: #62676e;
   --shadow: 0 1px 2px rgba(20,28,36,.05), 0 4px 16px rgba(20,28,36,.05);
 }
 [data-mode="dark"] {
   --good: #4cc864; --good-soft: #18291d; --mid: #e8b130; --mid-soft: #2f2716;
   --low: #8e959c; --low-soft: #24282b; --bad: #ff6b6b; --bad-soft: #33201f;
+  --good-text: #4cc864; --mid-text: #e8b130; --low-text: #8e959c;
   --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
 }
 
 :root { --radius: 12px; --mono: "Cascadia Mono", "SF Mono", Consolas, monospace; }
+/* Шкалы кеглей и скруглений (docs/features/window/visual-scale.md) */
+:root { --fs-xs: 11px; --fs-sm: 12px; --fs-base: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 22px; }
+:root { --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-xl: 16px; --r-pill: 999px; }
 :root { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); --motion-fast: .12s; --motion-base: .15s; --motion-dialog: .2s; }
 
 * { box-sizing: border-box; }
@@ -35,15 +40,17 @@ html, body { height: 100%; margin: 0; }
 html { overflow: hidden; }
 body {
   background: var(--bg); color: var(--text);
-  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+  font: var(--fs-md)/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased; overflow: hidden;
 }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
+/* Кольцо фокуса по умолчанию: вес селектора (0,1,0), стили компонентов его перекрывают */
+:where(button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 a { color: inherit; text-decoration: none; }
 ::selection { background: var(--accent-soft); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 10px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: var(--r-lg); border: 2px solid transparent; background-clip: content-box; }
 
 .app { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: 100vh; }
 @media (max-width: 760px) {
@@ -53,32 +60,35 @@ a { color: inherit; text-decoration: none; }
 /* ---------- боковая панель ---------- */
 aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .brand { padding: 18px 18px 12px; display: flex; align-items: center; gap: 10px; }
-.logo { width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 800; font-size: 16px; letter-spacing: -.5px; }
-.brand b { font-size: 15px; }
-.brand small { display: block; color: var(--muted); font-size: 11.5px; margin-top: -2px; }
-.sfoot { border-top: 1px solid var(--line); padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12.5px; gap: 10px; }
+.logo { width: 30px; height: 30px; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 800; font-size: var(--fs-lg); letter-spacing: -.5px; }
+.brand b { font-size: var(--fs-lg); }
+.brand small { display: block; color: var(--muted); font-size: var(--fs-sm); margin-top: -2px; }
+.sfoot { border-top: 1px solid var(--line); padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: var(--fs-base); gap: 10px; }
 .link { border: 0; background: none; color: var(--accent-text); font-weight: 600; padding: 2px 0; }
 .link:hover { text-decoration: underline; }
+.link:active { opacity: .7; }
 
 /* ---------- общие элементы ---------- */
-input[type=checkbox] { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--line-2); border-radius: 5px; background: var(--panel); display: grid; place-items: center; flex: none; margin: 1px 0 0; cursor: pointer; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+input[type=checkbox] { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--line-2); border-radius: var(--r-xs); background: var(--panel); display: grid; place-items: center; flex: none; margin: 1px 0 0; cursor: pointer; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
 input[type=checkbox]:checked, input[type=checkbox]:indeterminate { background: var(--accent); border-color: var(--accent); }
 input[type=checkbox]:checked::after { content: ""; width: 8px; height: 4px; border-left: 2px solid var(--on-accent); border-bottom: 2px solid var(--on-accent); transform: rotate(-45deg) translate(1px,-1px); }
 input[type=checkbox]:indeterminate::after { content: ""; width: 8px; height: 2px; background: var(--on-accent); border-radius: 1px; }
-kbd { font: 11px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; color: var(--muted); background: var(--panel-2); }
-.btn { border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; padding: 8px 14px; border-radius: 9px; display: inline-flex; gap: 7px; align-items: center; transition: filter var(--motion-base); }
+kbd { font: var(--fs-xs)/1 var(--mono); padding: 3px 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: var(--r-xs); color: var(--muted); background: var(--panel-2); }
+.btn { border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; padding: 8px 14px; border-radius: var(--r-md); display: inline-flex; gap: 7px; align-items: center; transition: filter var(--motion-base); }
 .btn:hover { filter: brightness(1.08); }
-.ghost { border: 1px solid var(--line-2); background: transparent; padding: 7px 12px; border-radius: 9px; color: var(--muted); font-weight: 600; display: inline-flex; gap: 7px; align-items: center; }
+.btn:active:not(:disabled) { filter: brightness(.92); transition-duration: 0s; }
+.ghost { border: 1px solid var(--line-2); background: transparent; padding: 7px 12px; border-radius: var(--r-md); color: var(--muted); font-weight: 600; display: inline-flex; gap: 7px; align-items: center; }
 .ghost:hover { color: var(--text); border-color: var(--faint); }
 .ghost.danger:hover { color: var(--bad); border-color: var(--bad); }
+.ghost:active:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
 .dot.ok { background: var(--good); } .dot.busy { background: var(--accent); animation: pulse 1.2s infinite; } .dot.warn { background: var(--mid); } .dot.off { background: var(--faint); } .dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
 @keyframes pulse { 50% { opacity: .35; } }
-.badge { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 20px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge { font-size: var(--fs-sm); font-weight: 600; padding: 2px 8px; border-radius: var(--r-pill); background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .badge.acc { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
-.badge.ok { background: var(--good-soft); border-color: transparent; color: var(--good); }
-.badge.warn { background: var(--mid-soft); border-color: transparent; color: var(--mid); }
-.mono { font-family: var(--mono); font-size: 12px; }
+.badge.ok { background: var(--good-soft); border-color: transparent; color: var(--good-text); }
+.badge.warn { background: var(--mid-soft); border-color: transparent; color: var(--mid-text); }
+.mono { font-family: var(--mono); font-size: var(--fs-sm); }
 
 /* Смена темы: класс ставит theme.svelte.ts на время пересчёта стилей */
 .theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }

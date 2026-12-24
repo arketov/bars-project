@@ -407,15 +407,15 @@
 {/if}
 
 <style>
-  .resize-control { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:100; padding:10px; background:var(--panel); color:var(--text); border:1px solid var(--line); font-size:12px; }
+  .resize-control { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:100; padding:10px; background:var(--panel); color:var(--text); border:1px solid var(--line); font-size:var(--fs-sm); }
   .workspace { position: fixed; inset: 0; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
   .shared-surface { display:flex; flex-direction:column; flex:1; width:100%; height:100%; min-width:0; min-height:0; }
   .shared-surface :global(main), .shared-surface :global(aside) { flex:1; width:100%; min-height:0; min-width:0; }
   nav .global-launch { margin-left:auto; display:flex; }
   nav { display: flex; align-items: center; gap: 12px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
-    .workspace-brand { display: flex; align-items: center; gap: 7px; margin-right: 12px; color: var(--text); font-size: 14px; }
-    .logo { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; background: var(--accent); color: var(--on-accent); font-size: 15px; font-weight: 800; }
-  nav button { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-style: italic; } nav button:hover, nav button.active { color: var(--accent-text); }
+    .workspace-brand { display: flex; align-items: center; gap: 7px; margin-right: 12px; color: var(--text); font-size: var(--fs-md); }
+    .logo { width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-size: var(--fs-lg); font-weight: 800; }
+  nav button { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-sm); font-style: italic; } nav button:hover, nav button.active { color: var(--accent-text); }
   .body { flex: 1; min-height: 0; display: flex; }
   .column { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
   .tree-host { flex: 1; min-height: 0; display: flex; }
@@ -430,9 +430,9 @@
   .split-graph::after { left: 0; right: 0; top: -3px; bottom: -3px; }
   .split-width::after { top: 0; bottom: 0; left: -3px; right: -3px; }
   .dock { flex: 1; min-height: 0; min-width: 0; }
-  .panels-menu { position: relative; } .menu { position: absolute; top: 24px; left: 0; z-index: 50; min-width: 190px; padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
+  .panels-menu { position: relative; } .menu { position: absolute; top: 24px; left: 0; z-index: 50; min-width: 190px; padding: 5px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); box-shadow: var(--shadow); }
   .menu button { display: block; width: 100%; padding: 4px 8px; text-align: left; font-style: normal; } .menu button:hover { background: var(--accent-soft); }
-  .dock :global(.tab-wt) { flex: none; margin-right: 6px; padding: 0 6px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; line-height: 16px; font-style: normal; align-self: center; }
+  .dock :global(.tab-wt) { flex: none; margin-right: 6px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 16px; font-style: normal; align-self: center; }
   .dock :global(.tab-color) { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-right: 6px; align-self: center; }
   .dock :global(.dockview-theme-light), .dock :global(.dockview-theme-dark) {
     --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: var(--panel-2);
@@ -441,12 +441,12 @@
     --dv-inactivegroup-visiblepanel-tab-background-color: var(--panel); --dv-inactivegroup-visiblepanel-tab-color: var(--text);
     --dv-inactivegroup-hiddenpanel-tab-background-color: var(--panel-2); --dv-inactivegroup-hiddenpanel-tab-color: var(--muted);
     --dv-separator-border: var(--line); --dv-tabs-container-scrollbar-color: var(--line-2); --dv-tabs-and-actions-container-height: 28px;
-    --dv-tab-font-size: 12px; --dv-drag-over-background-color: var(--accent-soft); --dv-drag-over-border-color: var(--accent);
+    --dv-tab-font-size: var(--fs-sm); --dv-drag-over-background-color: var(--accent-soft); --dv-drag-over-border-color: var(--accent);
   }
   .dock :global(.dv-tab) { font-style: italic; }
   /* Превью переноса: размер справа равен будущей зоне, подпись — место открытия (Т-43). */
   .dock :global(.dv-drop-target-selection.dv-drop-target-right) { left: auto !important; right: 0; width: var(--zone-preview, 50%) !important; }
-  .dock :global(.dv-drop-target-selection)::after { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent-text); font-size: 12px; font-style: italic; pointer-events: none; }
+  .dock :global(.dv-drop-target-selection)::after { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent-text); font-size: var(--fs-sm); font-style: italic; pointer-events: none; }
   .dock :global(.dv-drop-target-selection.dv-drop-target-right)::after { content: "Откроется справа"; }
   .dock :global(.dv-drop-target-selection.dv-drop-target-left)::after { content: "Откроется слева"; }
   .dock :global(.dv-drop-target-selection.dv-drop-target-top)::after { content: "Откроется сверху"; }

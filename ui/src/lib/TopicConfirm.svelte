@@ -30,9 +30,9 @@
 </dialog>
 
 <style>
-  dialog { max-width: 460px; width: calc(100vw - 60px); padding: 24px 26px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
+  dialog { max-width: 460px; width: calc(100vw - 60px); padding: 24px 26px; border: 1px solid var(--line-2); border-radius: var(--r-xl); background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
   dialog::backdrop { background: #0006; }
-  h2 { margin: 0 0 10px; font-size: 17px; }
+  h2 { margin: 0 0 10px; font-size: var(--fs-lg); }
   p { line-height: 1.6; color: var(--muted); margin: 0; }
   footer { display: flex; justify-content: flex-end; gap: 12px; margin-top: 22px; }
   .btn.danger { background: var(--bad); color: #fff; }

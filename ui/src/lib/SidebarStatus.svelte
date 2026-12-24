@@ -62,10 +62,10 @@
   </div>
 <style>
   .statusbar { height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 5px; padding: 3px 7px; border-top: 1px solid var(--line); background: var(--panel); }
-  .status { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; }
+  .status { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); }
   .text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
-  .line1, .line2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .line2 { font-size: 9px; color: var(--muted); }
+  .line1, .line2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .line2 { font-size: var(--fs-xs); color: var(--muted); }
   .tools { display: flex; gap: 1px; flex: none; }
-  .iconbtn { display: grid; place-items: center; padding: 3px; border: 0; border-radius: 4px; background: none; color: var(--muted); }
+  .iconbtn { display: grid; place-items: center; padding: 3px; border: 0; border-radius: var(--r-xs); background: none; color: var(--muted); }
   .iconbtn:hover { background: var(--panel-2); color: var(--text); } .tools :global(.bell) { padding: 3px; }
 </style>

@@ -82,9 +82,9 @@
 <style>
   .field { display: grid; grid-template-columns: 1fr 260px; gap: 16px; align-items: center; padding: 9px 0; }
   .field + .field, .keyrow + .field { border-top: 1px dashed var(--line); }
-  .lbl b { display: block; font-weight: 600; font-size: 13.5px; }
-  .lbl small { display: block; color: var(--muted); font-size: 12px; }
-  .lbl code { font: 11.5px var(--mono); color: var(--faint); }
+  .lbl b { display: block; font-weight: 600; font-size: var(--fs-base); }
+  .lbl small { display: block; color: var(--muted); font-size: var(--fs-sm); }
+  .lbl code { font: var(--fs-sm) var(--mono); color: var(--faint); }
   .keyrow { display: flex; gap: 8px; padding: 4px 0 10px; }
-  .err { display: block; color: var(--bad); font-size: 12px; margin-top: 3px; }
+  .err { display: block; color: var(--bad); font-size: var(--fs-sm); margin-top: 3px; }
 </style>

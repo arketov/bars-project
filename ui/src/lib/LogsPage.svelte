@@ -75,19 +75,19 @@
 </section>
 
 <style>
-  h1 { font-size: 22px; margin: 0 0 4px; }
+  h1 { font-size: var(--fs-2xl); margin: 0 0 4px; }
   .lead, .path, .meta, .target { color: var(--muted); }
   .lead { margin: 0 0 12px; }
-  .path { font: 12px var(--mono); overflow-wrap: anywhere; }
+  .path { font: var(--fs-sm) var(--mono); overflow-wrap: anywhere; }
   .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 18px 0; }
-  label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
-  select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+  label { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-sm); }
+  select { padding: 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); }
   ol { list-style: none; padding: 0; }
-  li { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 10px 0; }
+  li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; margin: 10px 0; }
   li.warning { border-left: 4px solid var(--mid); }
   li.failure { border-left: 4px solid var(--bad); }
-  .meta { font-size: 12px; }
-  .target { font: 11px var(--mono); margin-top: 5px; overflow-wrap: anywhere; }
-  .message { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); margin: 10px 0 0; }
+  .meta { font-size: var(--fs-sm); }
+  .target { font: var(--fs-xs) var(--mono); margin-top: 5px; overflow-wrap: anywhere; }
+  .message { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-sm)/1.6 var(--mono); margin: 10px 0 0; }
   .bad { color: var(--bad); }
 </style>

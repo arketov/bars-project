@@ -73,6 +73,6 @@
 {/if}
 
 <style>
-  .code-line { font-size: 12px; margin: -4px 0 14px; }
+  .code-line { font-size: var(--fs-sm); margin: -4px 0 14px; }
   .message { margin-bottom: 4px; user-select: text; }
 </style>

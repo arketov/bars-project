@@ -310,59 +310,59 @@
 </aside>
 
 <style>
-  .topics-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px 5px 24px; margin-bottom: 4px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; font-size: 13px; }
+  .topics-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px 5px 24px; margin-bottom: 4px; border: 0; border-radius: var(--r-md); background: none; color: inherit; text-align: left; font-size: var(--fs-base); }
   .topics-row:hover { background: var(--panel-2); }
   .topics-row.on { background: var(--accent-soft); color: var(--accent-text); }
   .topics-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .topics-row :global(svg) { flex: none; color: var(--muted); }
   .topics-row.on :global(svg) { color: var(--accent-text); }
   .topics-row .nm { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .topics-row .ct { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .topics-row .ct { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
   .topics-row .ct:not(.zero) { color: var(--accent-text); font-weight: 600; }
   aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   .projwrap { position: relative; margin: 8px 10px; }
-  .proj { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); transition: border-color var(--motion-base); }
+  .proj { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel-2); transition: border-color var(--motion-base); }
   .proj:hover { border-color: var(--line-2); }
   .pn { flex: 1; min-width: 0; }
-  .pn b { display: block; font-size: 13.5px; font-weight: 600; }
-  .pn small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pn b { display: block; font-size: var(--fs-base); font-weight: 600; }
+  .pn small { display: block; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .proj :global(svg) { color: var(--faint); flex: none; }
-  .projmenu { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.16); padding: 6px; }
+  .projmenu { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0,0,0,.16); padding: 6px; }
   .pfilter { flex: none; position: relative; display: block; margin: 0 2px 6px; }
-  .pfilter input { width: 100%; height: 28px; padding: 2px 8px 2px 26px; font-size: 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); outline: none; }
+  .pfilter input { width: 100%; height: 28px; padding: 2px 8px 2px 26px; font-size: var(--fs-sm); border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel-2); outline: none; }
   .pfilter input:focus { border-color: var(--accent); background: var(--panel); }
   .pfilter :global(svg) { position: absolute; left: 8px; top: 7px; color: var(--faint); }
   .pscroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .pitem:focus-visible, .padd:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .pitem { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+  .pitem { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: var(--r-md); cursor: pointer; }
   .pitem:hover { background: var(--panel-2); }
   .pitem.on { background: var(--accent-soft); }
-  .pitem .pn b { font-size: 13px; }
+  .pitem .pn b { font-size: var(--fs-base); }
   .pitem .pn small { white-space: normal; }
   .pitem.on .pn b { color: var(--accent-text); }
   .pitem.ctx .pn b, .pitem.ctx .pn small { color: var(--faint); font-weight: 500; }
-  .chev { flex: none; width: 16px; height: 16px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--muted); border-radius: 4px; transition: transform var(--motion-fast) var(--ease-out); }
+  .chev { flex: none; width: 16px; height: 16px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--muted); border-radius: var(--r-xs); transition: transform var(--motion-fast) var(--ease-out); }
   .chev:hover { background: var(--line); }
   .chev.open { transform: rotate(90deg); }
   .chev.none { visibility: hidden; }
   .pmenu-sep { flex: none; height: 1px; background: var(--line); margin: 6px 4px; }
-  .padd { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; padding: 7px 8px; border-radius: 8px; color: var(--accent-text); font-weight: 600; font-size: 13px; }
+  .padd { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; padding: 7px 8px; border-radius: var(--r-md); color: var(--accent-text); font-weight: 600; font-size: var(--fs-base); }
   .padd:hover { background: var(--panel-2); }
   .filter-row { display: flex; align-items: center; gap: 4px; margin: 0 10px 5px; }
   .filter { position: relative; display: block; flex: 1; min-width: 0; }
-  .filter input { width: 100%; height: 24px; padding: 2px 6px 2px 24px; font-size: 11px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel-2); outline: none; }
+  .filter input { width: 100%; height: 24px; padding: 2px 6px 2px 24px; font-size: var(--fs-xs); border-radius: var(--r-xs); border: 1px solid var(--line); background: var(--panel-2); outline: none; }
   .filter input:focus { border-color: var(--accent); background: var(--panel); }
   .filter :global(svg) { position: absolute; left: 6px; top: 5px; color: var(--faint); }
-  .reset-scope { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); } .reset-scope:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .reset-scope { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); } .reset-scope:hover { background: var(--accent-soft); color: var(--accent-text); }
   .tree { flex: 1; overflow-y: auto; padding: 2px 8px 10px; min-height: 0; }
-  .none { color: var(--muted); font-size: 12.5px; padding: 8px 10px; margin: 0; }
-  .hint { margin: 0 10px 5px; padding: 4px 8px; border-radius: 6px; background: var(--mid-soft); color: var(--mid); font-size: 11.5px; }
+  .none { color: var(--muted); font-size: var(--fs-base); padding: 8px 10px; margin: 0; }
+  .hint { margin: 0 10px 5px; padding: 4px 8px; border-radius: var(--r-sm); background: var(--mid-soft); color: var(--mid-text); font-size: var(--fs-sm); }
   .plist { padding: 0 8px; flex: 1; overflow-y: auto; min-height: 0; }
-  .plabel { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); padding: 6px 10px 4px; }
-  .litem { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; cursor: pointer; }
+  .plabel { font-size: var(--fs-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); padding: 6px 10px 4px; }
+  .litem { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-md); cursor: pointer; }
   .litem:hover { background: var(--panel-2); }
   .litem.on { background: var(--accent-soft); }
   .litem.on .pn b { color: var(--accent-text); }
-  .ladd { display: flex; align-items: center; gap: 8px; width: calc(100% - 16px); margin: 6px 8px 10px; border: 1px dashed var(--line-2); background: none; padding: 8px 10px; border-radius: 9px; color: var(--accent-text); font-weight: 600; font-size: 13px; }
+  .ladd { display: flex; align-items: center; gap: 8px; width: calc(100% - 16px); margin: 6px 8px 10px; border: 1px dashed var(--line-2); background: none; padding: 8px 10px; border-radius: var(--r-md); color: var(--accent-text); font-weight: 600; font-size: var(--fs-base); }
   .ladd:hover { background: var(--panel-2); }
 </style>

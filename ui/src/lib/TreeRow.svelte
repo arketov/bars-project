@@ -97,7 +97,7 @@
 </div>
 
 <style>
-  .row { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 8px; user-select: none; }
+  .row { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: var(--r-md); user-select: none; }
   .row:hover { background: var(--panel-2); }
   .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .caret { width: 18px; height: 18px; border: 0; background: none; display: grid; place-items: center; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); padding: 0; flex: none; }
@@ -109,14 +109,14 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-right: 2px; }
   .filename { border: 0; background: none; text-align: left; color: inherit; padding: 0; cursor: pointer; }
   .filename:hover { color: var(--accent-text); }
-  .nm { flex: 1; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nm { flex: 1; font-size: var(--fs-base); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .module > .row .nm { font-weight: 600; }
   .dir > .row .nm { color: var(--muted); font-weight: 600; }
-  .ct { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .ct { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
   .kids { margin-left: 15px; padding-left: 6px; border-left: 1px solid var(--line); }
   .spacer { width: 18px; flex: none; }
-  .nested-mark { color: var(--faint); font-size: 11.5px; flex: none; }
+  .nested-mark { color: var(--faint); font-size: var(--fs-sm); flex: none; }
   label.nested-folder .nm { color: var(--faint); }
-  .nested-open { border: 0; background: none; padding: 0 4px; color: var(--accent-text); font-size: 11.5px; cursor: pointer; flex: none; }
+  .nested-open { border: 0; background: none; padding: 0 4px; color: var(--accent-text); font-size: var(--fs-sm); cursor: pointer; flex: none; }
   .nested-open:hover { text-decoration: underline; }
 </style>

@@ -36,8 +36,8 @@
 <style>
   section { margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }
   .choices { display:flex; gap:8px; margin-bottom:8px; }
-  button { padding:7px 12px; border:1px solid var(--line); border-radius:8px; color:var(--text); background:var(--panel); cursor:pointer; }
+  button { padding:7px 12px; border:1px solid var(--line); border-radius:var(--r-md); color:var(--text); background:var(--panel); cursor:pointer; }
   button.on { color:var(--accent-text); background:var(--accent-soft); border-color:var(--accent); }
   small,.runtime { color:var(--muted); } p { margin:8px 0; }
-  .fallback { color:var(--mid); overflow-wrap:anywhere; }
+  .fallback { color:var(--mid-text); overflow-wrap:anywhere; }
 </style>

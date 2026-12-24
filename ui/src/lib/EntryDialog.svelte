@@ -109,21 +109,21 @@
 {/if}
 
 <style>
-  dialog { max-width: 460px; width: calc(100vw - 60px); padding: 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
+  dialog { max-width: 460px; width: calc(100vw - 60px); padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
   dialog::backdrop { background: #0006; }
-  h2 { margin: 0 0 12px; font-size: 16px; overflow-wrap: anywhere; }
-  label { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); }
-  input, select { font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); }
+  h2 { margin: 0 0 12px; font-size: var(--fs-lg); overflow-wrap: anywhere; }
+  label { display: grid; gap: 6px; font-size: var(--fs-base); color: var(--muted); }
+  input, select { font-size: var(--fs-base); padding: 6px 8px; border-radius: var(--r-md); border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); }
   input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  p { line-height: 1.55; font-size: 13px; margin: 10px 0 0; }
-  .hint { color: var(--muted); font-size: 12px; }
+  p { line-height: 1.55; font-size: var(--fs-base); margin: 10px 0 0; }
+  .hint { color: var(--muted); font-size: var(--fs-sm); }
   .hint.warn { color: var(--text); }
   .error { color: var(--bad); }
-  ul { font-size: 12px; padding-left: 20px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
+  ul { font-size: var(--fs-sm); padding-left: 20px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
   footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
   .refs { list-style: none; padding-left: 0; }
   .refs li { display: grid; gap: 1px; margin: 6px 0; }
-  .refs small { color: var(--muted); font-size: 11.5px; }
-  summary { cursor: pointer; font-size: 12.5px; margin-top: 6px; }
+  .refs small { color: var(--muted); font-size: var(--fs-sm); }
+  summary { cursor: pointer; font-size: var(--fs-base); margin-top: 6px; }
   .btn.danger { background: var(--bad); color: white; }
 </style>

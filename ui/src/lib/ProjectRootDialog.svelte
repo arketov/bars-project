@@ -35,13 +35,13 @@
 </dialog>
 
 <style>
-  dialog { width: min(480px, calc(100vw - 48px)); box-sizing: border-box; padding: 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
+  dialog { width: min(480px, calc(100vw - 48px)); box-sizing: border-box; padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
   dialog::backdrop { background: #0006; }
-  h2 { margin: 0 0 12px; font-size: 16px; }
-  p { margin: 0 0 12px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 13px; cursor: pointer; }
-  .opt span { display: grid; gap: 2px; color: var(--muted); font-size: 12px; }
-  .opt b { color: var(--text); font-size: 13px; }
+  h2 { margin: 0 0 12px; font-size: var(--fs-lg); }
+  p { margin: 0 0 12px; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line-2); border-radius: var(--r-md); font-size: var(--fs-base); cursor: pointer; }
+  .opt span { display: grid; gap: 2px; color: var(--muted); font-size: var(--fs-sm); }
+  .opt b { color: var(--text); font-size: var(--fs-base); }
   .note { margin: 8px 0 0; color: var(--text); }
   footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 </style>

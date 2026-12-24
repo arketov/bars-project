@@ -33,5 +33,5 @@
 <style>
   main { overflow-y: auto; min-height: 0; }
   .path { margin: 0 0 6px; }
-  .note-line { margin-top: 14px; font-size: 12.5px; }
+  .note-line { margin-top: 14px; font-size: var(--fs-base); }
 </style>

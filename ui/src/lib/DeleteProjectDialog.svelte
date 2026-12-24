@@ -23,11 +23,11 @@
 </dialog>
 
 <style>
-  dialog { max-width: 480px; width: calc(100vw - 60px); padding: 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
+  dialog { max-width: 480px; width: calc(100vw - 60px); padding: 28px; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
   dialog::backdrop { background: #0006; }
   h2 { margin: 0 0 12px; }
   p { line-height: 1.6; }
-  .path { overflow-wrap: anywhere; font-size: 12px; }
+  .path { overflow-wrap: anywhere; font-size: var(--fs-sm); }
   footer { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; }
   .btn.danger { background: var(--bad); color: white; }
   .error { color: var(--bad); }

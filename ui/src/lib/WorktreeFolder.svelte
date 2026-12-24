@@ -80,21 +80,21 @@
 </div>
 
 <style>
-  .row { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 8px; user-select: none; }
+  .row { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: var(--r-md); user-select: none; }
   .row:hover { background: var(--panel-2); }
   .caret { width: 18px; height: 18px; border: 0; background: none; display: grid; place-items: center; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); padding: 0; flex: none; }
   .open > .row .caret { transform: rotate(90deg); }
   .ico { display: inline-flex; flex: none; color: var(--muted); }
-  .nm { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; color: inherit; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  .nm { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; color: inherit; font-size: var(--fs-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
   .head .nm { font-weight: 600; }
-  .ct { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-  .tag { flex: none; padding: 0 6px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; line-height: 16px; }
-  .st { flex: none; color: var(--faint); font-size: 11px; }
-  .st[data-state="ready"] { color: var(--good); }
-  .st[data-state="building"] { color: var(--mid); }
+  .ct { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .tag { flex: none; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 16px; }
+  .st { flex: none; color: var(--faint); font-size: var(--fs-xs); }
+  .st[data-state="ready"] { color: var(--good-text); }
+  .st[data-state="building"] { color: var(--mid-text); }
   .st[data-state="error"] { color: var(--bad); }
   .kids { margin-left: 15px; padding-left: 6px; border-left: 1px solid var(--line); }
-  .off { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 8px; border: 0; background: none; color: var(--faint); font-size: 12.5px; text-align: left; cursor: not-allowed; }
-  .off small { font-size: 11px; }
-  .none { color: var(--muted); font-size: 12px; padding: 4px 8px; margin: 0; }
+  .off { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 8px; border: 0; background: none; color: var(--faint); font-size: var(--fs-base); text-align: left; cursor: not-allowed; }
+  .off small { font-size: var(--fs-xs); }
+  .none { color: var(--muted); font-size: var(--fs-sm); padding: 4px 8px; margin: 0; }
 </style>

@@ -22,12 +22,12 @@
 </dialog>
 
 <style>
-  dialog { width: min(440px, calc(100vw - 48px)); box-sizing: border-box; padding: 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
+  dialog { width: min(440px, calc(100vw - 48px)); box-sizing: border-box; padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 24px 80px #0005; }
   dialog::backdrop { background: #0006; }
-  h2 { margin: 0 0 16px; font-size: 16px; }
-  label { display: grid; gap: 6px; font-size: 13px; }
-  input { min-width: 0; padding: 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); color: var(--text); }
-  p { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  h2 { margin: 0 0 16px; font-size: var(--fs-lg); }
+  label { display: grid; gap: 6px; font-size: var(--fs-base); }
+  input { min-width: 0; padding: 8px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); }
+  p { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
   .error { color: var(--bad); }
   footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 </style>

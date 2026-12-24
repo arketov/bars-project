@@ -12,10 +12,10 @@
   <footer><button disabled={followLink.busy} onclick={() => followLink.pending = null}>Отмена</button><button class="btn" disabled={followLink.busy} onclick={() => void followLink.create()}>Создать документ</button></footer>
 </dialog>
 <style>
-  dialog { width: min(440px, calc(100vw - 60px)); border: 1px solid var(--line); border-radius: 14px; padding: 24px; background: var(--panel); color: var(--text); }
+  dialog { width: min(440px, calc(100vw - 60px)); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; background: var(--panel); color: var(--text); }
   dialog::backdrop { background: #0006; }
-  h2 { font-size: 16px; margin: 0 0 12px; }
-  p { font-size: 13px; overflow-wrap: anywhere; }
+  h2 { font-size: var(--fs-lg); margin: 0 0 12px; }
+  p { font-size: var(--fs-base); overflow-wrap: anywhere; }
   [role="alert"] { color: var(--bad); }
   footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 </style>

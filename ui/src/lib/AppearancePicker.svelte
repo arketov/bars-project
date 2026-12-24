@@ -60,12 +60,12 @@
 </div>
 
 <style>
-  .picker { position: fixed; z-index: 1000; width: 216px; padding: 8px; display: grid; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-size: 12px; }
+  .picker { position: fixed; z-index: 1000; width: 216px; padding: 8px; display: grid; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); font-size: var(--fs-sm); }
   .name { margin: 0; padding: 0 2px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .grid { display: grid; gap: 6px; }
   .colors { grid-template-columns: repeat(5, 1fr); }
   .icons { grid-template-columns: repeat(5, 1fr); }
-  button { cursor: pointer; border: 1px solid var(--line-2); background: var(--panel); border-radius: 8px; padding: 0; }
+  button { cursor: pointer; border: 1px solid var(--line-2); background: var(--panel); border-radius: var(--r-md); padding: 0; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .swatch, .none { height: 28px; }
   .swatch { border-color: transparent; }
