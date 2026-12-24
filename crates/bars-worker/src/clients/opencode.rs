@@ -1,35 +1,73 @@
 //! OpenCode подключается MCP-сервером в `~/.config/opencode/opencode.json` (или `opencode.jsonc`)
 //! и skills в `~/.config/opencode/skills/`. Хука нет — проект регистрируется окном или CLI.
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::{InstallEnv, Result, fsx};
+use serde_json::{Map, Value, json};
 
-/// Путь к конфигу OpenCode: `XDG_CONFIG_HOME/opencode/opencode.json` или `~/.config/opencode/opencode.json`.
-/// Если `.json` нет, но есть `.jsonc` — правим `.jsonc`.
-fn opencode_config(env: &InstallEnv) -> PathBuf {
-    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
+use super::{ClientsError, InstallEnv, Result, fsx};
+
+/// Папка OpenCode: `<XDG_CONFIG_HOME>/opencode`, а без переменной `~/.config/opencode`.
+fn config_dir(home: &Path, xdg: Option<OsString>) -> PathBuf {
+    xdg.filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| env.home.join(".config"))
-        .join("opencode");
+        .unwrap_or_else(|| home.join(".config"))
+        .join("opencode")
+}
 
-    let json = config_dir.join("opencode.json");
-    let jsonc = config_dir.join("opencode.jsonc");
-    if json.exists() {
-        json
-    } else {
+/// Файл настроек OpenCode: `opencode.jsonc`, если есть только он, иначе `opencode.json`.
+pub(super) fn opencode_config(env: &InstallEnv) -> PathBuf {
+    let dir = config_dir(&env.home, std::env::var_os("XDG_CONFIG_HOME"));
+    let json = dir.join("opencode.json");
+    let jsonc = dir.join("opencode.jsonc");
+    if !json.exists() && jsonc.exists() {
         jsonc
+    } else {
+        json
     }
 }
 
-/// Путь к папке skills OpenCode: `XDG_CONFIG_HOME/opencode/skills` или `~/.config/opencode/skills`.
-fn opencode_skills_dir(env: &InstallEnv) -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| env.home.join(".config"))
-        .join("opencode")
-        .join("skills")
+pub(super) fn opencode_skills_dir(env: &InstallEnv) -> PathBuf {
+    config_dir(&env.home, std::env::var_os("XDG_CONFIG_HOME")).join("skills")
+}
+
+fn parse_error(file: &Path, message: impl Into<String>) -> ClientsError {
+    ClientsError::Parse {
+        file: file.to_path_buf(),
+        message: message.into(),
+    }
+}
+
+/// Корневой объект настроек; пустой файл — пустой объект. Неразбираемый файл — ошибка: bars его
+/// не меняет.
+fn parse(file: &Path, text: &str) -> Result<Map<String, Value>> {
+    let value: Value = jsonc_parser::parse_to_serde_value(text, &Default::default())
+        .map_err(|error| parse_error(file, error.to_string()))?;
+    match value {
+        Value::Object(root) => Ok(root),
+        Value::Null => Ok(Map::new()),
+        _ => Err(parse_error(file, "корень не объект")),
+    }
+}
+
+/// Вложенный объект `key`; создаётся, если его нет.
+fn object<'a>(
+    file: &Path,
+    parent: &'a mut Map<String, Value>,
+    key: &str,
+) -> Result<&'a mut Map<String, Value>> {
+    parent
+        .entry(key)
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| parse_error(file, format!("{key} не объект")))
+}
+
+/// Комментарии JSONC при записи не сохраняются: прежний текст остаётся в копии `.bars-backup`.
+fn render(root: &Map<String, Value>) -> String {
+    let mut text = serde_json::to_string_pretty(root).expect("JSON сериализуется");
+    text.push('\n');
+    text
 }
 
 /// Получает команду MCP-сервера bars из конфига OpenCode; `None`, если записи нет.
@@ -37,128 +75,64 @@ pub fn mcp_command(file: &Path) -> Result<Option<String>> {
     let Some(text) = fsx::read_text(file)? else {
         return Ok(None);
     };
-    // Парсим JSON/JSONC — пробуем как JSON, иначе как JSONC (с комментариями).
-    let value: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(_) => match jsonc_parser::parse_to_serde_value(&text, &Default::default()) {
-            Ok(v) => v,
-            Err(_) => return Ok(None),
-        },
-    };
-    Ok(value
-        .pointer("/mcp/servers/bars/command")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|v| v.as_str())
+    Ok(Value::Object(parse(file, &text)?)
+        .pointer("/mcp/servers/bars/command/0")
+        .and_then(Value::as_str)
         .map(str::to_string))
 }
 
-/// Запись bars установлена, если есть `mcp.servers.bars`.
+/// Запись bars установлена, если есть `mcp.servers.bars` с командой.
 pub fn has_mcp(file: &Path) -> Result<bool> {
     Ok(mcp_command(file)?.is_some())
 }
 
-/// Пишет/обновляет запись `mcp.servers.bars`; уже правильный файл не переписывается.
+/// Пишет или обновляет запись `mcp.servers.bars`; уже правильный файл не переписывается. Прочие
+/// поля записи (`disabled`, `timeout`) остаются.
 pub fn install_mcp(file: &Path, exe: &Path) -> Result<bool> {
-    let existing = fsx::read_text(file)?;
-    let target_command = exe.display().to_string();
-    let target = serde_json::json!({
-        "type": "local",
-        "command": [target_command.clone()],
-        "args": [],
-    });
-
-    let mut value: serde_json::Value = match &existing {
-        Some(text) => match serde_json::from_str(text) {
-            Ok(v) => v,
-            Err(_) => match jsonc_parser::parse_to_serde_value(text, &Default::default()) {
-                Ok(v) => v,
-                Err(_) => serde_json::json!({}),
-            },
-        },
-        None => serde_json::json!({}),
-    };
-
-    // Убедимся, что mcp.servers — объект
-    let mcp = value
-        .entry("mcp")
-        .or_insert_with(|| serde_json::json!({}))
-        .as_object_mut()
-        .expect("mcp должен быть объектом");
-    let servers = mcp
-        .entry("servers")
-        .or_insert_with(|| serde_json::json!({}))
-        .as_object_mut()
-        .expect("mcp.servers должен быть объектом");
-
-    let bars_entry = servers
-        .entry("bars")
-        .or_insert_with(|| serde_json::json!({}))
-        .as_object_mut()
-        .expect("mcp.servers.bars должен быть объектом");
-
-    // Проверяем, изменилось ли что-то
-    let needs_write = match (
-        bars_entry.get("type").and_then(|v| v.as_str()),
-        bars_entry.get("command").and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|v| v.as_str()),
-    ) {
-        (Some("local"), Some(cmd)) if cmd == target_command => false,
-        _ => true,
-    };
-
-    if !needs_write {
-        return Ok(false);
-    }
-
-    bars_entry.insert("type".into(), serde_json::json!("local"));
-    bars_entry.insert("command".into(), serde_json::json!([target_command]));
-    bars_entry.insert("args".into(), serde_json::json!([]));
-
-    // Сериализуем обратно: сохраняем формат (JSON или JSONC)
-    let out = if existing.as_deref().map(|s| s.trim().starts_with('{')).unwrap_or(true) {
-        serde_json::to_string_pretty(&value).expect("JSON сериализуется")
-    } else {
-        // Для JSONC комментариев не сохраняем — пишем чистый JSON (как у iterion).
-        serde_json::to_string_pretty(&value).expect("JSON сериализуется")
-    };
-
-    fsx::write_atomic(file, &out, false)?;
-    Ok(true)
+    let command = json!([exe.display().to_string()]);
+    fsx::update_text(file, |text| {
+        let mut root = parse(file, text.unwrap_or_default())?;
+        let mcp = object(file, &mut root, "mcp")?;
+        let servers = object(file, mcp, "servers")?;
+        let bars = object(file, servers, "bars")?;
+        if bars.get("type") == Some(&json!("local")) && bars.get("command") == Some(&command) {
+            return Ok(None);
+        }
+        bars.insert("type".into(), json!("local"));
+        bars.insert("command".into(), command.clone());
+        Ok(Some(render(&root)))
+    })
 }
 
 /// Убирает запись `mcp.servers.bars`; чужие записи и настройки не трогает.
 pub fn uninstall_mcp(file: &Path) -> Result<bool> {
-    let Some(text) = fsx::read_text(file)? else {
-        return Ok(false);
-    };
-    let mut value: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(_) => match jsonc_parser::parse_to_serde_value(&text, &Default::default()) {
-            Ok(v) => v,
-            Err(_) => return Ok(false),
-        },
-    };
+    fsx::update_text(file, |text| {
+        let Some(text) = text else {
+            return Ok(None);
+        };
+        let mut root = parse(file, text)?;
+        let removed = root
+            .get_mut("mcp")
+            .and_then(|mcp| mcp.get_mut("servers"))
+            .and_then(Value::as_object_mut)
+            .and_then(|servers| servers.shift_remove("bars"));
+        Ok(removed.map(|_| render(&root)))
+    })
+}
 
-    let removed = value
-        .pointer_mut("/mcp/servers/bars")
-        .map(|v| {
-            if let Some(obj) = v.as_object_mut() {
-                obj.clear();
-            }
-            true
-        })
-        .unwrap_or(false);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // Удаляем пустой ключ bars
-    if let Some(servers) = value.pointer_mut("/mcp/servers").and_then(|v| v.as_object_mut()) {
-        servers.shift_remove("bars");
+    #[test]
+    fn config_dir_follows_xdg_config_home() {
+        let home = Path::new("home");
+        let default = home.join(".config").join("opencode");
+        assert_eq!(config_dir(home, None), default);
+        assert_eq!(config_dir(home, Some(OsString::new())), default);
+        assert_eq!(
+            config_dir(home, Some("xdg".into())),
+            Path::new("xdg").join("opencode")
+        );
     }
-
-    if !removed {
-        return Ok(false);
-    }
-
-    let out = serde_json::to_string_pretty(&value).expect("JSON сериализуется");
-    fsx::write_atomic(file, &out, false)?;
-    Ok(true)
 }

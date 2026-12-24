@@ -290,7 +290,9 @@ fn hook_commands(client: InstallClient, file: &Path) -> Result<Vec<String>> {
     match client {
         InstallClient::ClaudeCode | InstallClient::Codex => json::hook_commands(file),
         InstallClient::KimiCode => kimi_toml::hook_commands(file),
-        InstallClient::Ouroboros | InstallClient::Iterion | InstallClient::Opencode => Ok(Vec::new()),
+        InstallClient::Ouroboros | InstallClient::Iterion | InstallClient::Opencode => {
+            Ok(Vec::new())
+        }
     }
 }
 

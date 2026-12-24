@@ -352,7 +352,10 @@ fn opencode_refresh_updates_stale_mcp_and_skills() {
     let skills = home.path().join(".config/opencode/skills");
 
     // Уже есть конфиг со старым путём
-    write(&config, r#"{"mcp":{"servers":{"bars":{"type":"local","command":["/old/bars-mcp"],"args":[]}}}}"#);
+    write(
+        &config,
+        r#"{"mcp":{"servers":{"bars":{"type":"local","command":["/old/bars-mcp"],"args":[]}}}}"#,
+    );
     fs::create_dir_all(&skills.join("bars-docs")).unwrap();
     fs::write(&skills.join("bars-docs/SKILL.md"), "old").unwrap();
 
@@ -365,7 +368,7 @@ fn opencode_refresh_updates_stale_mcp_and_skills() {
     assert!(
         fs::read_to_string(&config)
             .unwrap()
-            .contains("command: [\"/current/bars-mcp\"]")
+            .contains("\"/current/bars-mcp\"")
     );
     assert_ne!(
         fs::read_to_string(&skills.join("bars-docs/SKILL.md")).unwrap(),

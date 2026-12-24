@@ -534,7 +534,7 @@ fn opencode_install_writes_mcp_and_skills() {
     let bars = &value["mcp"]["servers"]["bars"];
     assert_eq!(bars["type"], "local");
     assert_eq!(bars["command"], json!(["/opt/bars/bars-mcp"]));
-    assert_eq!(bars["args"], json!([]));
+    assert!(bars.get("args").is_none(), "у OpenCode нет поля args");
 
     for name in ["bars-docs", "bars-session-log", "bars-end"] {
         let skill = home
@@ -566,10 +566,9 @@ fn opencode_install_is_idempotent_and_updates_moved_path() {
     assert!(super::state(&moved, InstallClient::Opencode).stale);
     let done = install(&moved, InstallClient::Opencode).unwrap();
     assert_eq!(done.changed_files, vec![config.clone()]);
-    assert!(
-        fs::read_to_string(&config)
-            .unwrap()
-            .contains("command: [\"/new/bars-mcp\"]")
+    assert_eq!(
+        read_json(&config)["mcp"]["servers"]["bars"]["command"],
+        json!(["/new/bars-mcp"])
     );
 }
 
@@ -595,20 +594,36 @@ fn opencode_uninstall_removes_mcp_and_skills() {
 }
 
 #[test]
-fn opencode_uses_xdg_config_home() {
+fn opencode_keeps_foreign_settings_and_never_overwrites_a_broken_file() {
     let home = TempDir::new().unwrap();
-    let mut env = env(&home);
-    env.iterion_home = None; // not used
-    let xdg = home.path().join("xdg");
-    // Set XDG_CONFIG_HOME for this test
-    std::env::set_var("XDG_CONFIG_HOME", &xdg);
-
-    let config = xdg.join("opencode/opencode.json");
+    let env = env(&home);
+    let dir = home.path().join(".config/opencode");
+    let config = dir.join("opencode.jsonc");
+    let source = r#"{
+  // чужая настройка
+  "theme": "dark",
+  "mcp": {"servers": {"other": {"type": "local", "command": ["other"]}}},
+}"#;
+    write(&config, source);
     install(&env, InstallClient::Opencode).unwrap();
+    assert!(!dir.join("opencode.json").exists());
+    let value = read_json(&config);
+    assert_eq!(value["theme"], "dark");
+    assert_eq!(
+        value["mcp"]["servers"]["other"]["command"],
+        json!(["other"])
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("opencode.jsonc.bars-backup")).unwrap(),
+        source
+    );
 
-    assert!(config.exists());
-    assert!(!home.path().join(".config/opencode/opencode.json").exists());
-
-    // Clean up
-    std::env::remove_var("XDG_CONFIG_HOME");
+    for broken in ["{ это не json", "[]", r#"{"mcp": []}"#] {
+        write(&config, broken);
+        assert!(matches!(
+            install(&env, InstallClient::Opencode).unwrap_err(),
+            ClientsError::Parse { .. }
+        ));
+        assert_eq!(fs::read_to_string(&config).unwrap(), broken);
+    }
 }
