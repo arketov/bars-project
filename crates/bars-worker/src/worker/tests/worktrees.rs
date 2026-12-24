@@ -50,6 +50,35 @@ async fn worktree_discovery_creates_no_delta() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn known_projects_hide_a_shadow_that_still_has_its_runtime() {
+    let env = Env::new();
+    let main = env.project("main", &[("a.md", DOC)]);
+    git_dir(&main);
+    let work = env.projects.path().join("runs").join("feat-x");
+    add_worktree(&main, "feat-x", &work, "ref: refs/heads/x\n");
+    let worker = env.start();
+    // Без владельца рабочая копия — обычный проект; с ним она становится тенью вида.
+    worker.register(&work).unwrap();
+    idle(&worker).await;
+    worker.register(&main).unwrap();
+    idle(&worker).await;
+
+    let full: Vec<_> = worker
+        .projects()
+        .into_iter()
+        .map(|p| (p.path, p.name, p.state))
+        .collect();
+    let known: Vec<_> = worker
+        .known_projects()
+        .into_iter()
+        .map(|p| (p.path, p.name, p.state))
+        .collect();
+    assert_eq!(known, full);
+    assert_eq!(known.len(), 1);
+    worker.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hook_in_a_worktree_registers_neither_copy_nor_unregistered_main() {
     let env = Env::new();
     let main = env.project("main", &[("a.md", DOC)]);

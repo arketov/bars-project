@@ -40,7 +40,7 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(55);
 
 /// Сколько прокси сам повторяет вызов, пока воркер отвечает `model_loading`: агенту нечем ждать,
 /// а загрузка уже скачанной модели в память обычно занимает секунды (ISS-18).
-pub const MODEL_WAIT: Duration = Duration::from_secs(60);
+pub const MODEL_WAIT: Duration = Duration::from_secs(45);
 
 /// Пауза между повторами при `model_loading`.
 const MODEL_POLL: Duration = Duration::from_secs(1);
@@ -578,6 +578,22 @@ fn failure(error: &ClientError) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
+/// Истёкший общий срок вызова — не сбой канала: агенту говорят, что делать дальше. Без
+/// состоявшегося подключения воркер живым не называется.
+fn timed_out(timeout: Duration, connected: bool) -> CallToolResult {
+    let who = if connected {
+        "воркер работает, но"
+    } else {
+        "bars"
+    };
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "Ошибка bars (timeout): {who} не ответил за {} с (общий срок вызова).\n\
+         Повторите вызов позже или сузьте область параметром in, если он есть у инструмента. Не \
+         переходите на Grep молча: если ответа так и нет, скажите об этом пользователю.",
+        timeout.as_secs_f64()
+    ))])
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for BarsMcp {
     async fn call_tool(
@@ -597,10 +613,8 @@ impl ServerHandler for BarsMcp {
             _ = cancelled.cancelled() => Err(rmcp::ErrorData::internal_error("Вызов bars отменён клиентом", None)),
             result = tokio::time::timeout(timeout, call) => match result {
                 Ok(result) => result,
-                Err(_) => Ok(failure(&ClientError::Io(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("истёк общий срок вызова bars: {} мс", timeout.as_millis()),
-                ))).into()),
+                // `worker_build` есть, только если сессия уже подключалась к воркеру.
+                Err(_) => Ok(timed_out(timeout, self.worker_build().await.is_some()).into()),
             },
         }
     }

@@ -244,7 +244,7 @@
             </Banner>
           {/if}
           {#if results.applied.scope?.worktree?.note}
-            <p class="faint" role="status" data-testid="worktree-note">{results.applied.scope.worktree.note}</p>
+            <p class="muted" role="status" data-testid="worktree-note">{results.applied.scope.worktree.note}</p>
           {/if}
           {#if cards.length}
             <div class="summary">
@@ -289,7 +289,7 @@
                 {#if touched.length || emptyHasPath}<button class="ghost" onclick={wholeProject}>Весь проект</button>{/if}
               </div>
               {#if app.showScores}
-                <p class="faint applied">Применено: порог {decimal(results.applied.min_score)} · {ranBy} · {app.elapsedMs} мс</p>
+                <p class="muted applied">Применено: порог {decimal(results.applied.min_score)} · {ranBy} · {app.elapsedMs} мс</p>
               {/if}
             </div>
           {/if}

@@ -42,6 +42,8 @@ export class EditorBuffer {
   /** Сведение, не требующее решения: «Обновлено с диска», «Ваша версия сохранена рядом». */
   notice = $state("");
   savedAt = $state<number | null>(null);
+  /** `error` случился при чтении файла, а не при записи: «Повторить» перечитывает, правка до этого не принимается. */
+  readFailed = $state(false);
   /** Ревизия файла на диске в момент последнего чтения или записи; `null` — файла нет. */
   revision: string | null = null;
   /** Ревизия на диске, которую увидела запись при конфликте; `null` — файл удалён. */
@@ -73,6 +75,7 @@ export class EditorBuffer {
   async load(): Promise<void> {
     const generation = ++this.#generation;
     this.status = "loading";
+    this.readFailed = false;
     const read = await documentRead(this.project, this.path).catch(failure);
     if (generation !== this.#generation) return;
     if (read === null) {
@@ -81,6 +84,7 @@ export class EditorBuffer {
     }
     if (read.status === "error") {
       this.status = "error";
+      this.readFailed = true;
       this.message = read.message;
       return;
     }
@@ -105,9 +109,14 @@ export class EditorBuffer {
     }
   }
 
-  /** Правка пользователя: ставит автосохранение. Для документа только для чтения и при чтении игнорируется. */
+  /** Файл не прочитался: текст в окне может быть не с диска. */
+  get unread(): boolean {
+    return this.status === "error" && this.readFailed;
+  }
+
+  /** Правка пользователя: ставит автосохранение. Для документа только для чтения, при чтении и после его ошибки игнорируется. */
   edit(text: string): void {
-    if (this.status === "readonly" || this.status === "loading" || text === this.text) return;
+    if (this.status === "readonly" || this.status === "loading" || this.unread || text === this.text) return;
     this.text = text;
     if (this.status === "conflict" || this.status === "deleted") return;
     this.status = this.dirty ? "dirty" : "clean";
@@ -127,6 +136,7 @@ export class EditorBuffer {
   async #write(): Promise<void> {
     const snapshot = this.text;
     this.status = "saving";
+    this.readFailed = false;
     const result = await documentWrite(this.project, this.path, snapshot, this.revision, this.eol, this.bom).catch(failure);
     if (result.status === "saved") {
       this.revision = result.revision;
@@ -154,8 +164,9 @@ export class EditorBuffer {
     }
   }
 
-  /** Повтор записи после ошибки. */
+  /** Повтор после ошибки: чтения — если не прочитался файл, иначе записи. */
   retry(): Promise<void> {
+    if (this.unread) return this.load();
     if (this.status === "error") this.status = "dirty";
     return this.save();
   }

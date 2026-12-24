@@ -134,8 +134,9 @@ class Entries {
         // Диск становится истиной: несохранённые правки уходят на диск до переименования и удаления.
         const { editors } = await import("./editors.svelte");
         const stuck = await editors.flush();
-        if (stuck.some((buffer) => buffer.project === project && (request.action !== "trash" || inside(buffer.path, at(node.path), node.kind === "file")))) {
-          this.error = "В этом документе есть несохранённые правки, которые не удалось записать. Решите конфликт во вкладке документа.";
+        const blocking = stuck.filter((buffer) => buffer.project === project && (request.action !== "trash" || inside(buffer.path, at(node.path), node.kind === "file")));
+        if (blocking.length) {
+          this.error = blockedMessage(blocking.map((buffer) => buffer.path));
           return;
         }
       }
@@ -195,6 +196,13 @@ class Entries {
       this.busy = false;
     }
   }
+}
+
+/** Отказ из-за незаписанных правок называет мешающие документы: они могут быть вне переименовываемого объекта. */
+function blockedMessage(paths: string[]): string {
+  const named = paths.slice(0, 3).join(", ");
+  const rest = paths.length > 3 ? ` и ещё ${paths.length - 3}` : "";
+  return `Не записаны несохранённые правки в: ${named}${rest}. Решите конфликт или ошибку записи во вкладке документа.`;
 }
 
 /** Лежит ли `path` внутри узла `node` (для файла — это он сам). */

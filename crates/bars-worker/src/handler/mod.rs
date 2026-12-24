@@ -57,8 +57,8 @@ use serde_json::Value;
 use crate::clients::{self, InstallEnv};
 use crate::settings_io::{self, SaveError};
 use crate::worker::{
-    JobKind, Priority, ProjectSnapshot, Readiness, ViewSelector, Worker, WtSelector, WtSource,
-    index_token, rfc3339,
+    JobKind, Priority, ProjectBrief, ProjectSnapshot, Readiness, ViewSelector, Worker, WtSelector,
+    WtSource, index_token, rfc3339,
 };
 use errors::{doc_path_error, outline_error, read_error, search_error, worker_error};
 
@@ -1402,11 +1402,10 @@ impl WorkerHandler {
 
     /// Очередь документов проектов: состояния, оставшаяся пауза, ошибки (до 200 записей на
     /// проект); проекты без записей в список не попадают.
-    fn documents(&self) -> Vec<ProjectDocuments> {
+    fn documents(&self, projects: &[ProjectBrief]) -> Vec<ProjectDocuments> {
         const LIMIT: usize = 200;
-        self.worker
-            .projects()
-            .into_iter()
+        projects
+            .iter()
             .filter_map(|snapshot| {
                 let (documents, counts) = self.worker.doc_queue(&snapshot.path, LIMIT).ok()?;
                 (counts.total() > 0).then(|| ProjectDocuments {
@@ -1451,13 +1450,18 @@ impl WorkerHandler {
 
     /// Ход индексации, очередь и проблемы проектов: то, что показывают страница индексации и трей.
     fn activity(&self) -> ActivityOutput {
-        let names: std::collections::HashMap<PathBuf, String> = self
-            .worker
-            .projects()
-            .into_iter()
-            .map(|snapshot| (snapshot.path, snapshot.name))
+        // Окно спрашивает раз в секунду: список без обращений к диску и один на весь ответ.
+        let projects = self.worker.known_projects();
+        let names: std::collections::HashMap<&Path, &str> = projects
+            .iter()
+            .map(|project| (project.path.as_path(), project.name.as_str()))
             .collect();
-        let name_of = |path: &Path| names.get(path).cloned().unwrap_or_default();
+        let name_of = |path: &Path| {
+            names
+                .get(path)
+                .map(|name| (*name).to_string())
+                .unwrap_or_default()
+        };
         let mut models_loading: Vec<String> =
             self.worker.models().loading_ids().into_iter().collect();
         models_loading.sort();
@@ -1512,7 +1516,7 @@ impl WorkerHandler {
                     last_error: issues.last_error,
                 })
                 .collect(),
-            documents: self.documents(),
+            documents: self.documents(&projects),
         }
     }
 

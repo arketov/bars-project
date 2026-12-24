@@ -912,7 +912,7 @@ impl WorkerHandler {
         }
         let projects: Vec<PathBuf> = self
             .worker
-            .projects()
+            .known_projects()
             .into_iter()
             .filter(|p| !matches!(p.state, ProjectState::Unavailable | ProjectState::Lazy))
             .map(|p| p.path)

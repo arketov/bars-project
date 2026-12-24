@@ -50,3 +50,10 @@ it("CPU fallback не получает рекомендацию GPU-профил
   await render("cpu");
   expect([...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Выбрать FP16")).toBe(false);
 });
+it("счётчик вкладки «Клиенты» не считает неустановленные клиенты", () => {
+  const before = settings.clients;
+  const client = (patch: object) => ({ client: "codex" as const, installed: true, stale: false, needs_hook_approval: false, files: [], ...patch });
+  settings.clients = [client({ installed: false }), client({ installed: false }), client({ stale: true }), client({ needs_hook_approval: true }), client({})];
+  expect(settings.clientsNeedAction).toBe(2);
+  settings.clients = before;
+});

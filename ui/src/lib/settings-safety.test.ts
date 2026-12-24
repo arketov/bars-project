@@ -45,6 +45,35 @@ it("пауза в окне: умолчание 15 секунд и явно со�
   expect(settings.dirty).toBe(false);
 });
 
+it("клиенты: переключатель графовых инструментов можно отменить и сохранить", async () => {
+  app.settingsTab = "clients";
+  await render();
+  const toggle = () => document.querySelector<HTMLButtonElement>('[aria-label="Показывать агентам графовые инструменты"]')!;
+  expect(button("Сохранить").disabled).toBe(true);
+  toggle().click(); flushSync();
+  expect(settings.dirty).toBe(true); expect(button("Сохранить").disabled).toBe(false);
+  button("Отменить").click(); flushSync();
+  expect(toggle().getAttribute("aria-checked")).toBe("false"); expect(settings.dirty).toBe(false);
+  toggle().click(); flushSync();
+  disk.settings.mcp.graph_tools = true; disk.revision = "tools";
+  vi.mocked(call).mockResolvedValueOnce(reply(true));
+  button("Сохранить").click(); await settle();
+  expect(call).toHaveBeenCalledWith("settings_save", expect.objectContaining({ changes: { "mcp.graph_tools": true } }));
+  expect(settings.dirty).toBe(false);
+});
+
+it("поиск: каждый предел и порог редактируется в одном поле", async () => {
+  await render();
+  for (const label of ["max_results", "max_candidates", "max_rerank_candidates"]) {
+    expect(document.querySelectorAll(`[aria-label="${label}"]`)).toHaveLength(1);
+  }
+  const titles = [...document.querySelectorAll(".lbl b")].map(node => node.textContent);
+  expect(titles).toEqual([
+    "Результатов с реранком", "Результатов без реранка", "Кандидатов от каждого поиска", "Кандидатов на реранк",
+    "Пределы для агента", "Порог", "Пределы порога для агента",
+  ]);
+});
+
 it("повторное открытие перечитывает настройки; фокус с грязным черновиком сохраняет независимые правки", async () => {
   await render(); expect(settings.draft!.search.results).toBe(5);
   await unmount(component!); component = undefined;

@@ -172,9 +172,9 @@ class SettingsState {
     this.leaveResolve?.(ok); this.leaveResolve = null;
   }
 
-  /** Число клиентов, которым нужно действие пользователя: метка на вкладке «Клиенты». */
+  /** Число клиентов, которым нужно действие пользователя: метка на вкладке «Клиенты». Неустановленный клиент действия не требует. */
   get clientsNeedAction(): number {
-    return this.clients.filter((c) => c.stale || c.needs_hook_approval || !c.installed).length;
+    return this.clients.filter((c) => c.stale || c.needs_hook_approval).length;
   }
 
   /** Сохраняет; при смене модели ждёт, пока воркер переведёт проекты в «нужна переиндексация», и открывает диалог согласия. */

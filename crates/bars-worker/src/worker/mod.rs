@@ -45,7 +45,7 @@ use bars_core::secrets::{OsSecrets, SecretStore};
 use bars_core::settings::{DEFAULT_DOCS_ROOT, Settings, project_config_path};
 use bars_protocol::ProjectState;
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Notify, RwLock, Semaphore};
 use tokio::task::JoinHandle;
 
 pub use model_lifecycle::ModelIdlePolicy;
@@ -273,6 +273,14 @@ pub struct ProjectSnapshot {
     pub worktrees: Vec<bars_core::worktree::LinkedWorktree>,
 }
 
+/// Лёгкая строка проекта для частого опроса (трей, окно): только то, что есть в памяти.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectBrief {
+    pub path: PathBuf,
+    pub name: String,
+    pub state: ProjectState,
+}
+
 /// Итог регистрации.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registered {
@@ -381,6 +389,8 @@ struct Inner {
     graph_passes: std::sync::atomic::AtomicUsize,
     graph_cache: Arc<crate::handler::graph_cache::GraphCache>,
     scans: Mutex<HashMap<PathBuf, scan::ScanJob>>,
+    /// Разрешения проверок старта и часового расписания: они не идут по всем проектам сразу.
+    periodic_scans: Arc<Semaphore>,
     /// Автопоиск подпроектов: один проход на процесс и очередь запросов (`subprojects.rs`).
     discovery: subprojects::Gate,
     /// Живые worktree владельцев (`worktrees.rs`): только память, на диск попадает дельта.
@@ -480,6 +490,7 @@ impl Worker {
             graph_passes: std::sync::atomic::AtomicUsize::new(0),
             graph_cache: Default::default(),
             scans: Mutex::new(HashMap::new()),
+            periodic_scans: Arc::new(Semaphore::new(scan::PERIODIC_SCANS)),
             discovery: Default::default(),
             worktrees: Mutex::new(HashMap::new()),
             deltas: Mutex::new(delta::Deltas::default()),
@@ -782,6 +793,54 @@ impl Worker {
                     area: area.dir,
                     documents,
                 }
+            })
+            .collect()
+    }
+
+    /// Путь, имя и состояние проектов в порядке регистрации, без единого обращения к диску:
+    /// для частого опроса. Состояние — по тому же правилу, что у [`Worker::projects`]. Тень вида
+    /// worktree узнаётся по списку worktree в памяти; записи без `Runtime`, кроме ленивых, тоже
+    /// пропускаются — `activate` не заводит его тени.
+    pub fn known_projects(&self) -> Vec<ProjectBrief> {
+        let entries: Vec<(PathBuf, String, bool)> = lock(&self.inner.registry)
+            .entries()
+            .iter()
+            .map(|entry| (entry.path.clone(), entry.display_name(), entry.lazy))
+            .collect();
+        // Пары «владелец, корень вида»: сравнение путей диска не читает.
+        let views: Vec<(Vec<String>, Vec<String>)> = lock(&self.inner.worktrees)
+            .iter()
+            .flat_map(|(owner, list)| {
+                let owner = bars_core::worktree::path_key(owner);
+                list.iter().map(move |item| {
+                    (
+                        owner.clone(),
+                        bars_core::worktree::path_key(&item.view_root),
+                    )
+                })
+            })
+            .collect();
+        let projects = lock(&self.inner.projects);
+        let scans = lock(&self.inner.scans);
+        entries
+            .into_iter()
+            .filter(|(path, _, _)| {
+                let key = bars_core::worktree::path_key(path);
+                // Тень с прежним `Runtime` (владелец появился позже) тоже не показывается.
+                !views
+                    .iter()
+                    .any(|(owner, root)| *owner != key && key.starts_with(root))
+            })
+            .filter_map(|(path, name, lazy)| {
+                let state = if lazy {
+                    ProjectState::Lazy
+                } else {
+                    match projects.get(&path)?.status.state {
+                        ProjectState::Ready if scans.contains_key(&path) => ProjectState::Indexing,
+                        state => state,
+                    }
+                };
+                Some(ProjectBrief { path, name, state })
             })
             .collect()
     }

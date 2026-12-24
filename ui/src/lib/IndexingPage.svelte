@@ -107,7 +107,7 @@
               </button>
               <button class="ghost sm danger" onclick={() => app.cancel(project.path)}><Icon name="stop" size={13} />Остановить</button>
               <span class="sp"></span>
-              <span class="faint tiny">
+              <span class="muted tiny">
                 Пауза замораживает очередь целиком.
                 {rebuilding ? "Остановка оставляет старый индекс; проект продолжит ждать согласия." : "Остановка оставляет уже записанные документы."}
               </span>

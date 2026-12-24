@@ -14,6 +14,8 @@
   let loading = $state(true);
   let sending = $state(false);
   let remoteHost = $state("");
+  let dialog: HTMLDialogElement;
+  let laterButton: HTMLButtonElement;
 
   const summary = $derived(totals(rows, selected));
   const indexModel = $derived(rows[0]?.indexModel ?? null);
@@ -28,6 +30,19 @@
       default: return "—";
     }
   };
+
+  // Нативный модальный диалог держит фокус внутри себя. Начальный фокус — на «Позже», после закрытия
+  // фокус возвращается туда, где был.
+  onMount(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const node = dialog;
+    node.showModal();
+    laterButton.focus();
+    return () => {
+      node.close();
+      previous?.focus();
+    };
+  });
 
   onMount(async () => {
     const loaded: ConsentRow[] = [];
@@ -102,8 +117,15 @@
   }
 </script>
 
-<div class="overlay">
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Согласие на переиндексацию">
+<!-- close без cancel: WebView вправе закрыть диалог повторным Escape, это тоже «Позже». -->
+<dialog
+  bind:this={dialog}
+  class="overlay"
+  aria-label="Согласие на переиндексацию"
+  oncancel={(event) => { event.preventDefault(); later(); }}
+  onclose={() => { if (app.consentOpen) later(); }}
+>
+  <div class="dialog">
     <div class="dh">
       <div class="art"><Icon name="warn" size={18} width={2} /></div>
       <div>
@@ -161,9 +183,13 @@
           <div>Время — оценка по скорости модели; она уточняется по ходу индексации (bge-m3 считает около 0,5 с на раздел). Не скачанная модель скачается перед индексацией: это входит в её ход.</div>
         </div>
       {/if}
+      <!-- Всплывающее сообщение окна остаётся под модальным слоем, поэтому ошибка повторяется здесь. -->
+      {#if app.toast?.bad}
+        <div class="note bad" role="alert"><Icon name="error" size={16} /><div>{app.toast.text}</div></div>
+      {/if}
     </div>
     <div class="df">
-      <button class="ghost" title="Настройки сохранены, проекты ждут согласия" onclick={later}>Позже</button>
+      <button bind:this={laterButton} class="ghost" title="Настройки сохранены, проекты ждут согласия" onclick={later}>Позже</button>
       <button class="link" title="Вернуть в настройках прежнюю модель — индексы снова подходят, переиндексация не нужна" onclick={() => settings.revertModel(indexModel)}>Вернуть прежнюю модель</button>
       <span class="sp"></span>
       <button class="btn" disabled={summary.projects === 0 || sending} onclick={go}>
@@ -171,8 +197,13 @@
       </button>
     </div>
   </div>
-</div>
+</dialog>
 
 <style>
+  /* Затемнение, расположение и появление задают .overlay и .dialog из states.css; здесь снимаются умолчания <dialog>. */
+  dialog.overlay { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; color: var(--text); }
+  dialog.overlay::backdrop { background: transparent; }
+  /* Скрытый до showModal диалог получает @starting-style в момент открытия. */
+  dialog.overlay:not([open]) { display: none; }
   .total { font-size: 12.5px; margin: 8px 2px 0; }
 </style>

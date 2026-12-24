@@ -67,9 +67,9 @@
 </Banner>
 {#if screen.kind !== "loading"}
 {#if screen.kind === "builtin"}
-<p class="faint code-line message">{error.message}</p>
+<p class="muted code-line message">{error.message}</p>
 {/if}
-<p class="faint code-line">Код ошибки: <span class="code">{error.kind ?? error.code}</span>{#if screen.kind === "builtin"} · <span class="code">{screen.reason}</span>{/if} · текст ошибки не содержит ключей.</p>
+<p class="muted code-line">Код ошибки: <span class="code">{error.kind ?? error.code}</span>{#if screen.kind === "builtin"} · <span class="code">{screen.reason}</span>{/if} · текст ошибки не содержит ключей.</p>
 {/if}
 
 <style>

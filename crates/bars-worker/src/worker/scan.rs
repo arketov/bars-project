@@ -4,6 +4,10 @@ use bars_core::indexing::indexer::{IndexObserver, IndexingError, ScanSnapshot, s
 use bars_core::storage::{Compatibility, Index, index_path};
 use bars_protocol::OperationReport;
 use std::time::UNIX_EPOCH;
+use tokio::sync::OwnedSemaphorePermit;
+
+/// Сколько проверок старта и часового расписания идут одновременно; остальные ждут в очереди.
+pub(super) const PERIODIC_SCANS: usize = 2;
 
 pub(super) struct ScanJob {
     id: u64,
@@ -11,6 +15,34 @@ pub(super) struct ScanJob {
     generation: u64,
     key: u64,
     priority: Arc<Mutex<Priority>>,
+    /// Будит проверку, ждущую разрешения: приоритет поднят или она отменена.
+    wake: Arc<Notify>,
+}
+/// Разрешение периодической проверки. Без ожидания и без разрешения идут проверка с приоритетом
+/// выше `Periodic`, отменённая и останавливаемая вместе с воркером.
+async fn periodic_permit(
+    inner: &Inner,
+    priority: &Mutex<Priority>,
+    cancel: &AtomicBool,
+    wake: &Notify,
+) -> Option<OwnedSemaphorePermit> {
+    let stopping = inner.stop_wake.notified();
+    tokio::pin!(stopping);
+    // `notify_waiters` не копит сигнал: подписка раньше проверки флага.
+    stopping.as_mut().enable();
+    if *lock(priority) != Priority::Periodic
+        || cancel.load(Ordering::SeqCst)
+        || inner.stop.load(Ordering::SeqCst)
+    {
+        return None;
+    }
+    // `notify_one` копит разрешение: подъём или отмена до этого ожидания не теряются.
+    tokio::select! {
+        biased;
+        () = stopping => None,
+        () = wake.notified() => None,
+        permit = inner.periodic_scans.clone().acquire_owned() => permit.ok(),
+    }
 }
 struct Cleanup {
     inner: Arc<Inner>,
@@ -104,6 +136,9 @@ impl Worker {
             {
                 let mut current = lock(&scan.priority);
                 *current = (*current).max(priority);
+                if *current != Priority::Periodic {
+                    scan.wake.notify_one();
+                }
                 lock(&self.inner.models.operations).edit(scan.id, |op| {
                     op.source = match *current {
                         Priority::Explicit => "explicit",
@@ -116,6 +151,7 @@ impl Worker {
                 return Ok((scan.id, true, JobKind::Check));
             }
             scan.cancel.store(true, Ordering::SeqCst);
+            scan.wake.notify_one();
         }
         let generation = runtime.generation;
         let gate = runtime.gate.clone();
@@ -135,7 +171,11 @@ impl Worker {
             key,
         );
         let cancel = Arc::new(AtomicBool::new(false));
-        lock(&self.inner.models.operations).edit(id, |op| op.state = "running".into());
+        // Периодическая проверка остаётся `queued`, пока не дождётся разрешения.
+        if priority != Priority::Periodic {
+            lock(&self.inner.models.operations).edit(id, |op| op.state = "running".into());
+        }
+        let wake = Arc::new(Notify::new());
         let scan_priority = Arc::new(Mutex::new(priority));
         scans.insert(
             path.clone(),
@@ -145,6 +185,7 @@ impl Worker {
                 generation,
                 key,
                 priority: scan_priority.clone(),
+                wake: wake.clone(),
             },
         );
         let inner = self.inner.clone();
@@ -155,6 +196,8 @@ impl Worker {
                 id,
             };
             let _pending = operations::PendingResult(inner.models.operations.clone(), id);
+            // Разрешение берётся раньше замка проекта: ждущая проверка ничего не держит.
+            let permit = periodic_permit(&inner, &scan_priority, &cancel, &wake).await;
             let read = gate.read_owned().await;
             let worker = inner.clone();
             let root = path.clone();
@@ -236,6 +279,7 @@ impl Worker {
                 })
             })
             .await;
+            drop(permit);
             let mut check_graph = false;
             let fresh_settings = Settings::load(&inner.config.bars_home, &path)
                 .ok()
@@ -400,9 +444,11 @@ impl Worker {
 
 impl Inner {
     pub(super) fn cancel_scan(&self, path: &Path) -> bool {
-        lock(&self.scans)
-            .get(path)
-            .is_some_and(|s| !s.cancel.swap(true, Ordering::SeqCst))
+        lock(&self.scans).get(path).is_some_and(|s| {
+            let first = !s.cancel.swap(true, Ordering::SeqCst);
+            s.wake.notify_one();
+            first
+        })
     }
 }
 
@@ -552,6 +598,63 @@ mod tests {
         assert!(worker.doc_queue(&project, 200).unwrap().0.is_empty());
         worker.shutdown().await;
     }
+
+    fn operation_state(worker: &Worker, id: u64) -> String {
+        worker
+            .operation_events(&Default::default())
+            .active
+            .into_iter()
+            .find(|op| op.id == id)
+            .expect("проверка ещё идёт")
+            .state
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn periodic_scan_waits_for_a_permit_until_promoted() {
+        let (_home, root, worker, _) = setup().await;
+        let held = worker
+            .inner
+            .periodic_scans
+            .clone()
+            .try_acquire_many_owned(PERIODIC_SCANS as u32)
+            .unwrap();
+        let (id, _, _) = worker
+            .scan_with_priority(root.path(), Priority::Periodic)
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(operation_state(&worker, id), "queued");
+        assert_eq!(worker.known_projects()[0].state, ProjectState::Indexing);
+        let (same, merged, _) = worker.scan_receipt(root.path()).unwrap();
+        assert!(merged);
+        assert_eq!(same, id);
+        assert_eq!(finish(&worker, id).await.state, "success");
+        drop(held);
+        worker.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn waiting_periodic_scan_leaves_on_cancel_and_on_shutdown() {
+        let (_home, root, worker, _) = setup().await;
+        let held = worker
+            .inner
+            .periodic_scans
+            .clone()
+            .try_acquire_many_owned(PERIODIC_SCANS as u32)
+            .unwrap();
+        let (id, _, _) = worker
+            .scan_with_priority(root.path(), Priority::Periodic)
+            .unwrap();
+        assert!(worker.cancel(root.path()).unwrap());
+        assert_eq!(finish(&worker, id).await.state, "cancelled");
+        worker
+            .scan_with_priority(root.path(), Priority::Periodic)
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), worker.shutdown())
+            .await
+            .unwrap();
+        drop(held);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn unchanged_scan_fills_only_empty_status_fields_from_the_index() {
         let (_home, _root, worker, _) = setup().await;

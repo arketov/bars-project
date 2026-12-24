@@ -283,7 +283,9 @@ impl Worker {
             .ok()
             .map(|s| bars_core::settings::Settings::resolve(&s.value, &Default::default()));
         for op in output.active.iter_mut().chain(output.completed.iter_mut()) {
-            if op.project.is_some() && op.state == "queued" && self.is_paused() {
+            // Проверка от паузы не зависит: её `queued` — ожидание разрешения, а не паузы.
+            let held = op.project.is_some() && op.kind != "scan" && op.state == "queued";
+            if held && self.is_paused() {
                 op.state = "queue_paused".into();
             }
             let settings = if let Some(path) = &op.project {

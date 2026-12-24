@@ -41,9 +41,9 @@ fn percent(done: usize, total: usize) -> Option<usize> {
 }
 
 impl Worker {
-    /// Сводка для трея. Дешёвая: не открывает индексы.
+    /// Сводка для трея. Дешёвая: не читает диск и не открывает индексы.
     pub fn summary(&self) -> Summary {
-        let projects = self.projects();
+        let projects = self.known_projects();
         let progress = self.progress();
         let queued = self.queued();
         let problems = self.problems();

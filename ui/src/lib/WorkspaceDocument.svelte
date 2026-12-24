@@ -76,7 +76,7 @@
       case "saved": return b.savedAt ? `Записано в ${new Date(b.savedAt).toLocaleTimeString("ru-RU")}` : "Записано";
       case "conflict": return "Конфликт версий";
       case "deleted": return "Файл удалён";
-      case "error": return "Не записано";
+      case "error": return b.readFailed ? "Не прочитано" : "Не записано";
       case "readonly": return "Только чтение";
       default: return "";
     }
@@ -182,6 +182,7 @@
   const ready = () => doc && !doc.missing ? undefined : "Документ ещё не открыт";
   const saveReason = () => !buffer ? "Документ ещё не открыт"
     : buffer.status === "readonly" ? "Только чтение"
+    : buffer.unread ? "Файл не прочитан"
     : buffer.status === "conflict" || buffer.status === "deleted" ? "Сначала выберите, что делать с правками"
     : undefined;
   const documentCommands: Record<string, { run: () => void | Promise<void>; reason: () => string | undefined }> = {
@@ -224,7 +225,7 @@
 <section class="document" bind:this={section} bind:clientWidth={width} tabindex="-1" onkeydown={commandKey} use:commandAdapter={documentCommands} aria-label={hit.title} data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
   <header data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "header"}><div><b>{doc?.title ?? hit.title}</b>{#if view.wt}<span class="wt-tag" data-testid="worktree-tag">worktree · {view.wt}</span>{/if}<small>{hit.path}</small></div>
     {#if status}<span class="status" role="status" data-status={buffer?.status}>{status}</span>{/if}
-    {#if source && buffer && buffer.status !== "readonly"}<button class="tool-toggle" title="Панель разметки" aria-label="Панель разметки" aria-pressed={toolbar} onclick={toggleToolbar}>Aa</button>{/if}
+    {#if source && buffer && buffer.status !== "readonly" && !buffer.unread}<button class="tool-toggle" title="Панель разметки" aria-label="Панель разметки" aria-pressed={toolbar} onclick={toggleToolbar}>Aa</button>{/if}
     <button title={source ? "Показать рендер" : "Показать исходник"} aria-label="Исходник / рендер" aria-pressed={source} onclick={togglePreview}><Icon name="eye" size={15} /></button>
   </header>
   {#if view.wt}<p class="banner wt-note" role="note">Документ открыт из worktree «{view.wt}»: сохраняется в файл этой копии.</p>{/if}
@@ -235,8 +236,9 @@
     {:else}<button onclick={closeTab}>Закрыть вкладку</button> <button onclick={createFile} title="Пустой документ; файл появится на диске при первой правке">Создать файл</button>{/if}
   {:else}
     {#if buffer && (buffer.status === "error" || buffer.status === "conflict" || buffer.status === "deleted" || buffer.status === "readonly")}
-      <p class="banner" role="alert" data-status={buffer.status}>{buffer.message}
-        {#if buffer.status === "error"} Черновик остался в окне, он не записан. <button onclick={() => void buffer?.retry()}>Повторить</button>
+      <p class="banner" role="alert" data-status={buffer.status}>{buffer.unread ? `Файл не прочитан: ${buffer.message}` : buffer.message}
+        {#if buffer.unread} <button onclick={() => void buffer?.retry()}>Повторить</button>
+        {:else if buffer.status === "error"} Черновик остался в окне, он не записан. <button onclick={() => void buffer?.retry()}>Повторить</button>
         {:else if buffer.status === "deleted"} {buffer.dirty ? "Правки остались в окне, пока вы не выберете." : "Текст остался в окне."}
           <button onclick={() => void buffer?.restore()}>Записать заново</button>
           <button onclick={closeDeleted}>{buffer.dirty ? "Отбросить правки" : "Закрыть вкладку"}</button>
@@ -247,7 +249,7 @@
       </p>
     {/if}
     {#if buffer?.notice}<p class="banner notice" role="status">{buffer.notice} <button aria-label="Скрыть сообщение" onclick={() => { if (buffer) buffer.notice = ""; }}>×</button></p>{/if}
-    {#if source && toolbar && buffer && buffer.status !== "readonly"}
+    {#if source && toolbar && buffer && buffer.status !== "readonly" && !buffer.unread}
       <div class="tools" role="toolbar" aria-label="Помощники разметки">
         {#each helpers as [id, text, style]}<button class={style} title={helperTitle(id)} aria-label={helperTitle(id)} onmousedown={(e) => e.preventDefault()} onclick={() => helper(id)}>{text}</button>{/each}
         <button class="help" title="Шпаргалка по синтаксису" aria-label="Шпаргалка по синтаксису" aria-expanded={cheat} onmousedown={(e) => e.preventDefault()} onclick={() => cheat = !cheat}>?</button>
@@ -255,7 +257,7 @@
     {/if}
     {#if source && cheat}<div class="cheat" role="note"><code># Заголовок</code> · <code>**жирный**</code> · <code>*курсив*</code> · <code>`код`</code> · <code>- пункт</code> · <code>1. пункт</code> · <code>- [ ] задача</code> · <code>&gt; цитата</code> · <code>[текст](путь.md)</code> · <code>| а | б |</code> — таблица; <code>Tab</code> переходит по ячейкам, <code>Enter</code> продолжает список. <button aria-label="Скрыть шпаргалку" onclick={() => cheat = false}>×</button></div>{/if}
     <div class="body" class:editing={source} bind:this={body} data-document-path={hit.path} data-menu-kind={view.wt ? (source ? "editor" : undefined) : source ? "editor" : "file"} data-menu-place={view.wt ? (source ? "editor" : undefined) : source ? "editor" : "render"}>
-      {#if source}<Editor bind:this={editor} text={text} historyVersion={buffer?.historyVersion ?? 0} links={() => linkTargets(app.tree, app.docsRoot)} semantic={semanticLinks} readonly={!buffer || buffer.status === "readonly" || buffer.status === "loading"} hit={range} oninput={(value) => { found = null; buffer?.edit(value); }} />
+      {#if source}<Editor bind:this={editor} text={text} historyVersion={buffer?.historyVersion ?? 0} links={() => linkTargets(app.tree, app.docsRoot)} semantic={semanticLinks} readonly={!buffer || buffer.status === "readonly" || buffer.status === "loading" || buffer.unread} hit={range} oninput={(value) => { found = null; buffer?.edit(value); }} />
       {:else}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><div class="md" onclick={followLink}>{@html html}</div>{/if}
     </div>
     <footer class="backlinks" aria-label="Ссылки документа">

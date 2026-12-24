@@ -49,8 +49,9 @@ const SKILLS: [(&str, &str); 3] = [
 /// События хука, на которые срабатывает bars.
 pub(crate) const HOOK_MATCHER: &str = "startup|resume";
 
-/// Инструменты, перед которыми срабатывает гейт чтения документации.
-pub(crate) const GATE_MATCHER: &str = "Read|Grep|Glob|Bash|PowerShell|mcp__bars__.*";
+/// Инструменты, перед которыми срабатывает гейт чтения документации. `Read` здесь нет: чтение
+/// известного файла гейт не считает.
+pub(crate) const GATE_MATCHER: &str = "Grep|Glob|Bash|PowerShell|mcp__bars__.*";
 
 /// Откуда брать файлы клиентов и куда указывают записи bars.
 #[derive(Debug, Clone)]

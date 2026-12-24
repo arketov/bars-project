@@ -216,6 +216,11 @@ async fn pool_total_timeout_discards_channel_and_bounds_model_polling() {
     let reply = response(&mut rpc).await;
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     assert!(reply.to_string().contains("общий срок"));
+    assert!(
+        reply.to_string().contains("воркер работает, но не ответил"),
+        "{reply}"
+    );
+    assert!(!reply.to_string().contains("ошибка канала"), "{reply}");
     f.handler.release.add_permits(1);
     send_tool(&mut rpc, 101, "bars_read", json!({"path":"fresh"})).await;
     assert_ne!(f.started().await.0, old);
@@ -336,5 +341,6 @@ async fn pool_connect_and_worker_launch_are_inside_total_deadline() {
     let start = Instant::now();
     let (error, body) = absent.tool("bars_read", json!({"path":"missing"})).await;
     assert!(error && body.contains("общий срок"), "{body}");
+    assert!(!body.contains("воркер работает"), "{body}");
     assert!(start.elapsed() < Duration::from_secs(1));
 }

@@ -31,8 +31,8 @@
       <button class="ghost" onclick={openLog}>Открыть лог</button>
       <button class="ghost" onclick={copyDetails}>Копировать подробности</button>
     </div>
-    <p class="faint note-line">Подробности: <span class="code">{message}</span></p>
-    <p class="faint note-line">
+    <p class="muted note-line">Подробности: <span class="code">{message}</span></p>
+    <p class="muted note-line">
       «Перезапустить воркер» перезапускает весь процесс bars: окно и воркер — один процесс. Агентам в это время
       отвечает <span class="code">bars-mcp</span>: «воркер недоступен, bars запустит его» (код выхода
       <span class="code">bars-cli</span> — 2).

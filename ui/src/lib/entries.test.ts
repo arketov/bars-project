@@ -315,7 +315,18 @@ describe("операции с файлами и папками", () => {
     entries.open("move", "a");
     await entries.submit("empty");
     expect(api.entryMove).not.toHaveBeenCalled();
-    expect(entries.error).toContain("несохранённые правки");
+    expect(entries.error).toContain("несохранённые правки в: docs/a/x.md.");
+  });
+
+  it("отказ называет мешающие документы, не больше трёх", async () => {
+    const { editors } = await import("./editors.svelte");
+    const paths = ["docs/root.md", "docs/b.md", "docs/c.md", "docs/d.md", "docs/e.md"];
+    vi.spyOn(editors, "flush").mockResolvedValue(paths.map((path) => ({ project: project.path, path }) as never));
+    entries.open("rename", "a");
+    await entries.submit("z");
+    expect(api.entryMove).not.toHaveBeenCalled();
+    expect(entries.error).toContain("docs/root.md, docs/b.md, docs/c.md и ещё 2.");
+    expect(entries.error).not.toContain("docs/d.md");
   });
 
   it("смена проекта во время записи буферов отменяет перенос", async () => {

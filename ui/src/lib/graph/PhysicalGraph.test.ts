@@ -31,6 +31,7 @@ vi.mock("../api", () => ({
 let component: ReturnType<typeof mount> | null = null;
 let target: HTMLDivElement;
 const physicalCalls = () => rpc.mock.calls.filter((c) => c[0] === "graph_physical").map((c) => c[1].request);
+const statusCalls = () => rpc.mock.calls.filter((c) => c[0] === "graph_status").length;
 const settle = async () => {
   for (let i = 0; i < 4; i++) {
     await tick();
@@ -70,23 +71,67 @@ afterEach(async () => {
   target.remove();
   app.current = null;
   app.projects = [];
+  app.status = null;
   app.windowVisibility(true);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 it("native hiding pauses layout and status without document.visibilitychange", async () => {
   const hold = vi.spyOn(Layout.prototype, "hold");
+  vi.useFakeTimers();
   component = mount(PhysicalGraph, { target });
-  await settle();
+  await vi.advanceTimersByTimeAsync(100);
   app.windowVisibility(false);
   flushSync();
   expect(hold).toHaveBeenLastCalledWith(true);
   rpc.mockClear();
-  await new Promise(resolve => setTimeout(resolve, 2100));
-  expect(rpc.mock.calls.some(([method]) => method === "graph_status")).toBe(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(statusCalls()).toBe(0);
   app.windowVisibility(true);
   flushSync();
   expect(hold).toHaveBeenLastCalledWith(false);
+  // Появление на экране читает состояние сразу, не дожидаясь таймера.
+  expect(statusCalls()).toBe(1);
+});
+
+it("в простое состояние графа читается раз в 20 секунд, а смена ревизии индекса — сразу", async () => {
+  vi.useFakeTimers();
+  component = mount(PhysicalGraph, { target });
+  await vi.advanceTimersByTimeAsync(100);
+  rpc.mockClear();
+  await vi.advanceTimersByTimeAsync(19_000);
+  expect(statusCalls()).toBe(0);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(statusCalls()).toBe(1);
+  const mark = (updated_at: string) => ({ path: "C:/a", state: "ready" as const, updated_at, pending: 0, model: { index: null, settings: "m" }, last_error: null, watching: true });
+  app.status = mark("2026-01-01T00:00:00Z");
+  flushSync();
+  rpc.mockClear();
+  app.status = mark("2026-01-01T00:00:05Z");
+  flushSync();
+  expect(statusCalls()).toBe(1);
+});
+
+it("пока идёт построение, состояние читается раз в 2 секунды и не поверх незаконченного запроса", async () => {
+  let hang = false;
+  rpc.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+    if (method === "graph_status") {
+      if (hang) return new Promise(() => {});
+      return { state: "building", job_state: "running", snapshot: "mock-snapshot-0001", active_job: "job-7" };
+    }
+    if (method === "graph_physical") return physicalFixture(params);
+    return {};
+  });
+  vi.useFakeTimers();
+  component = mount(PhysicalGraph, { target });
+  await vi.advanceTimersByTimeAsync(100);
+  rpc.mockClear();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(statusCalls()).toBe(1);
+  hang = true;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(statusCalls()).toBe(2);
 });
 
 it("показывает остановку и ошибки файлов, продолжает явным построением", async () => {

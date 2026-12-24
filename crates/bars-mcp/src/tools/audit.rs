@@ -48,6 +48,12 @@ pub(super) fn router() -> ToolRouter<BarsMcp> {
     BarsMcp::audit_tool_router()
 }
 
+/// Фильтр группы находок для воркера: без значения он отдаёт все группы, поэтому по умолчанию
+/// идёт `main`, а `show=overlap` снимает фильтр и добавляет скрытое перекрытие к основным.
+fn findings_group(show: &[String]) -> Option<String> {
+    (!show.iter().any(|group| group == "overlap")).then(|| "main".to_string())
+}
+
 fn invalid(message: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(format!(
         "invalid_params: {message}"
@@ -234,10 +240,7 @@ impl BarsMcp {
                         &bars_protocol::AuditFindingsParams {
                             project,
                             kind,
-                            group: show
-                                .iter()
-                                .any(|group| group == "overlap")
-                                .then(|| "overlap".to_string()),
+                            group: findings_group(show),
                             include_gone: show.iter().any(|group| group == "gone"),
                             include_ignored: show.iter().any(|group| group == "ignored"),
                             cursor: args.cursor,
@@ -319,5 +322,24 @@ impl BarsMcp {
         Parameters(args): Parameters<AuditArgs>,
     ) -> CallToolResult {
         self.audit_impl(args, original.0).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::findings_group;
+
+    #[test]
+    fn overlap_findings_are_hidden_until_asked_for() {
+        assert_eq!(findings_group(&[]).as_deref(), Some("main"));
+        assert_eq!(
+            findings_group(&["gone".to_string(), "ignored".to_string()]).as_deref(),
+            Some("main")
+        );
+        assert_eq!(
+            findings_group(&["gone".to_string(), "overlap".to_string()]),
+            None,
+            "overlap добавляется к основным, а не заменяет их"
+        );
     }
 }

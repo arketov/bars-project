@@ -130,10 +130,7 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert!(matches!(&results[0], Ok(Some(file)) if *file == settings_file(&both.path)));
         let group = &settings(&both)["hooks"]["PreToolUse"][0];
-        assert_eq!(
-            group["matcher"],
-            "Read|Grep|Glob|Bash|PowerShell|mcp__bars__.*"
-        );
+        assert_eq!(group["matcher"], "Grep|Glob|Bash|PowerShell|mcp__bars__.*");
         assert_eq!(
             group["hooks"][0]["command"],
             "\"/opt/bars/bars-cli\" hook pre-tool-use --docs-root \"docs\""
@@ -143,6 +140,36 @@ mod tests {
         // Повтор ничего не пишет.
         let again = sync(&env(&home), std::slice::from_ref(&both));
         assert!(matches!(&again[0], Ok(None)));
+    }
+
+    #[test]
+    fn replaces_the_group_with_an_old_matcher_instead_of_adding_one() {
+        let home = TempDir::new().unwrap();
+        let work = TempDir::new().unwrap();
+        let project = project(&work, "p");
+        claude_knows(&home, &[&project]);
+        install(&env(&home), InstallClient::ClaudeCode).unwrap();
+        let command = env(&home).gate_command(&project.docs_root);
+        fs::create_dir_all(project.path.join(".claude")).unwrap();
+        fs::write(
+            settings_file(&project.path),
+            json!({"hooks": {"PreToolUse": [{
+                "matcher": "Read|Grep|Glob|Bash|PowerShell|mcp__bars__.*",
+                "hooks": [{"type": "command", "command": command}]
+            }]}})
+            .to_string(),
+        )
+        .unwrap();
+
+        let results = sync(&env(&home), std::slice::from_ref(&project));
+        assert!(matches!(&results[0], Ok(Some(_))), "старая запись устарела");
+        let groups = settings(&project)["hooks"]["PreToolUse"].clone();
+        assert_eq!(groups.as_array().unwrap().len(), 1);
+        assert_eq!(
+            groups[0]["matcher"],
+            "Grep|Glob|Bash|PowerShell|mcp__bars__.*"
+        );
+        assert_eq!(groups[0]["hooks"][0]["command"], command);
     }
 
     #[test]

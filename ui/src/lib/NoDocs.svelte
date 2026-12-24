@@ -24,7 +24,7 @@
       <button class="ghost" onclick={() => openPath(project.path)}>Открыть папку проекта</button>
       {#if !project.discovered}<button class="ghost danger" onclick={() => app.removeProject(project.path)}>Убрать из bars</button>{/if}
     </div>
-    <p class="faint note-line">
+    <p class="muted note-line">
       Другая папка сохраняется в <span class="mono">.bars/config.toml</span> проекта (ключ корня документации);
       поддерживается и корень проекта, <span class="mono">.</span>.
     </p>

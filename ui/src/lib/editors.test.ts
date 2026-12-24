@@ -327,3 +327,16 @@ it("закрытие последнего вида с правками допи�
   expect(editors.get("C:/p", "docs/close.md")).toBe(buffer);
   editors.discard(buffer);
 });
+
+it("ошибка чтения: правка не принимается, «Повторить» перечитывает файл, а не пишет", async () => {
+  vi.mocked(documentRead).mockResolvedValueOnce({ status: "error", kind: "io", message: "занят другим процессом" });
+  const buffer = new EditorBuffer("C:/p", "docs/a.md", "из поиска");
+  await buffer.load();
+  expect([buffer.status, buffer.unread, buffer.message]).toEqual(["error", true, "занят другим процессом"]);
+  buffer.edit("правка");
+  expect([buffer.text, buffer.dirty]).toEqual(["из поиска", false]);
+  vi.mocked(documentRead).mockResolvedValue(read());
+  await buffer.retry();
+  expect([buffer.status, buffer.unread, buffer.text]).toEqual(["clean", false, "# а\n"]);
+  expect(documentWrite).not.toHaveBeenCalled();
+});
