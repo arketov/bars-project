@@ -58,7 +58,8 @@ export async function startFlushListener(): Promise<() => void> {
   if (!inTauri()) return () => {};
   const [{ listen }, { invoke }] = await Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]);
   const moveStop = await listen<string>("bars://move-flush-request", async ({ payload }) => {
-    const rest = await editors.flush(payload);
+    // Перенос идёт в основном checkout: незаписанное в копии worktree ему не помеха.
+    const rest = (await editors.flush(payload)).filter((buffer) => buffer.project === payload);
     await invoke("flush_reply", {reply: rest.length ? "cancel" : "clean"});
   });
   const stop = await listen("bars://flush-request", async () => {

@@ -3,6 +3,7 @@
 // Устройство — docs/features/knowledge-base/editor-design.md.
 
 import { documentRead, documentRevision, documentWrite, inTauri, type DocumentReadOnly } from "./api";
+import { splitView } from "./view-key";
 
 export type EditorStatus =
   | "loading"   // читается с диска
@@ -379,9 +380,15 @@ export class Editors {
     return [...this.#buffers.values()].filter((buffer) => buffer.dirty || buffer.status === "saving");
   }
 
+  /** Несохранённое проекта во всех его видах: буфер worktree хранится под ключом вида, а не под путём проекта. */
+  unsavedOf(project: string): EditorBuffer[] {
+    const root = splitView(project).project;
+    return this.unsaved.filter((buffer) => splitView(buffer.project).project === root);
+  }
+
   /** Записывает всё несохранённое; возвращает буферы, которые записать не удалось (конфликт, ошибка). */
   async flush(project?: string): Promise<EditorBuffer[]> {
-    const scoped = () => this.unsaved.filter(buffer => project === undefined || buffer.project === project);
+    const scoped = () => (project === undefined ? this.unsaved : this.unsavedOf(project));
     await Promise.all(scoped().map((buffer) => buffer.save()));
     return scoped();
   }

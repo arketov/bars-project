@@ -2,8 +2,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AUTOSAVE_MS, EditorBuffer, READ_ONLY_MESSAGES } from "./editors.svelte";
 import { documentRead, documentRevision, documentWrite, type DocumentRead, type DocumentWrite } from "./api";
 import { editors } from "./editors.svelte";
+import { startFlushListener } from "./unsaved.svelte";
+import { viewKey } from "./view-key";
 
 vi.mock("./api", () => ({ documentRead: vi.fn(), documentRevision: vi.fn(), documentWrite: vi.fn(), inTauri: () => true }));
+const shell = vi.hoisted(() => ({ handlers: new Map<string, (event: { payload: unknown }) => unknown>(), invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(), listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => unknown) => { shell.handlers.set(name, handler); return () => {}; }) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
 
 const read = (patch: Partial<DocumentRead> = {}): DocumentRead => ({
   status: "ok", text: "# а\n", revision: "r1", eol: "lf", bom: false, size: 5, read_only: null, ...patch,
@@ -339,4 +344,29 @@ it("ошибка чтения: правка не принимается, «По�
   await buffer.retry();
   expect([buffer.status, buffer.unread, buffer.text]).toEqual(["clean", false, "# а\n"]);
   expect(documentWrite).not.toHaveBeenCalled();
+});
+
+it("flush проекта записывает и правки вида worktree, а чужой проект не трогает", async () => {
+  vi.mocked(documentRead).mockResolvedValue(read());
+  const copy = editors.attach(viewKey("C:/a", "wt"), "docs/a.md", "");
+  const other = editors.attach("C:/ab", "docs/a.md", "");
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(documentWrite).mockResolvedValue({ status: "conflict", revision: "x" });
+  copy.edit("копия"); other.edit("чужая");
+  expect(await editors.flush("C:/a")).toEqual([copy]);
+  expect(vi.mocked(documentWrite).mock.calls.map((call) => call[0])).toEqual([viewKey("C:/a", "wt")]);
+  expect(editors.unsavedOf("C:/a")).toEqual([copy]);
+  editors.discard(copy); editors.discard(other);
+});
+
+it("перенос в основном checkout не отменяется из-за незаписанного в копии worktree", async () => {
+  vi.mocked(documentRead).mockResolvedValue(read());
+  const copy = editors.attach(viewKey("C:/m", "wt"), "docs/a.md", "");
+  await vi.advanceTimersByTimeAsync(0);
+  vi.mocked(documentWrite).mockResolvedValue({ status: "conflict", revision: "x" });
+  copy.edit("копия");
+  const stop = await startFlushListener();
+  await shell.handlers.get("bars://move-flush-request")!({ payload: "C:/m" });
+  expect(shell.invoke).toHaveBeenCalledWith("flush_reply", { reply: "clean" });
+  stop(); editors.discard(copy);
 });

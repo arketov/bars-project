@@ -3,6 +3,7 @@
   import { tick } from "svelte";
   import { unsavedPrompt } from "./unsaved.svelte";
   import type { EditorBuffer } from "./editors.svelte";
+  import { splitView } from "./view-key";
 
   let back = $state<HTMLButtonElement>();
   let modal = $state<HTMLDialogElement>();
@@ -31,7 +32,8 @@
     <div class="box">
       <h2 id="unsaved-title">Есть несохранённые правки</h2>
       <p>Эти документы не записаны на диск. Если закрыть без записи, правки пропадут.</p>
-      <ul>{#each pending.items as buffer (buffer.path)}<li><b>{buffer.path}</b><small>{reason(buffer)}</small></li>{/each}</ul>
+      <!-- Основной документ и его копия в worktree имеют один путь: ключ строки — буфер, копия помечена. -->
+      <ul>{#each pending.items as buffer (buffer)}{@const wt = splitView(buffer.project).wt}<li><b>{buffer.path}</b><small>{wt ? `worktree · ${wt} · ` : ""}{reason(buffer)}</small></li>{/each}</ul>
       <div class="actions">
         <button bind:this={back} class="primary" disabled={pending.busy} onclick={() => pending.resolve("cancel")}>Вернуться</button>
         {#if pending.allowBeside}<button disabled={pending.busy} onclick={() => unsavedPrompt.saveBeside()}>Сохранить рядом и закрыть</button>{/if}
