@@ -42,5 +42,5 @@
   h2 { margin: 0 0 10px; font-size: var(--fs-lg); }
   p { line-height: 1.6; color: var(--muted); margin: 0; }
   footer { display: flex; justify-content: flex-end; gap: 12px; margin-top: 22px; }
-  .btn.danger { background: var(--bad); color: #fff; }
+  .btn.danger { background: var(--bad); color: var(--on-bad); }
 </style>

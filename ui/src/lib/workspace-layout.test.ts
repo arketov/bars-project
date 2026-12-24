@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { createDockview, type DockviewApi } from "dockview-core";
-import { decodeLayout, defaultLayout, documentId, dropCell, encodeLayout, layoutKey, legacyLayoutKey, rightZoneWidth, WorkspaceZones } from "./workspace-layout";
+import { decodeLayout, defaultLayout, documentId, dropCell, encodeLayout, layoutKey, legacyLayoutKey, rightZoneWidth, WorkspaceZones, type PanelParams } from "./workspace-layout";
+import { viewKey } from "./view-key";
 let api: DockviewApi, zones: WorkspaceZones;
 const sidebar = { width: 300, graph: 200 };
 afterEach(() => { api?.dispose(); document.body.replaceChildren(); });
@@ -164,4 +165,26 @@ it("служебная вкладка открывается в центре, д
   const audits = api.addPanel({ id: "audits", component: "workspace", params: { kind: "audits" }, position: { referenceGroup: zones.serviceGroup()!, direction: "within" } }); sync();
   expect(zones.state.roles[audits.group.id]).toBe("center"); expect(audits.group).not.toBe(p.group);
   expect(doc("docs/b.md").group).toBe(p.group);
+});
+it.each([false, true])("вкладки одного пути из основного checkout и worktree сохраняются под разными id (копия открыта первой: %s)", (copyFirst) => {
+  create();
+  const path = "docs/a.md", copyProject = viewKey("А", "ветка"), copyId = `${documentId(path)}:wt:ветка`;
+  const open = (id: string, project: string) => api.addPanel({ id, component: "workspace", title: path, params: { kind: "document", project, hit: { path, title: path, first_line: 2, last_line: 4 } }, position: { referenceGroup: zones.documentGroup(), direction: "within" } });
+  const main = () => open(documentId(path), "А"), copy = () => open(copyId, copyProject);
+  if (copyFirst) { copy(); main(); } else { main(); copy(); }
+  sync();
+  const stored = decodeLayout(encodeLayout(api, sidebar, zones.state), "А")!;
+  const saved = Object.values(stored.layout.panels).filter(p => (p.params as PanelParams).kind === "document");
+  expect(saved).toHaveLength(2);
+  expect(Object.fromEntries(saved.map(p => [p.id, (p.params as PanelParams).project]))).toEqual({ [documentId(path)]: "А", [copyId]: copyProject });
+  api.fromJSON(stored.layout);
+  expect(api.panels.map(p => p.id).sort()).toEqual([documentId(path), copyId, "search"].sort());
+});
+it("прежняя раскладка с общим id открывается одной вкладкой, а не двумя одинаковыми", () => {
+  create(); doc(); sync();
+  const id = documentId("docs/a.md");
+  const text = encodeLayout(api, sidebar, zones.state).replace(`"views":["${id}"]`, `"views":["${id}","${id}"]`);
+  expect(text).toContain(`"${id}","${id}"`);
+  api.fromJSON(decodeLayout(text, "А")!.layout);
+  expect(api.panels.filter(p => p.id === id)).toHaveLength(1);
 });

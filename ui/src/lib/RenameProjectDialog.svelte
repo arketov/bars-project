@@ -4,7 +4,18 @@
   let dialog: HTMLDialogElement;
   let field: HTMLInputElement;
   let name = $state(app.renamingProject?.name ?? "");
-  onMount(() => { dialog.showModal(); field.focus(); field.select(); });
+  onMount(() => {
+    const element = dialog;
+    const previous = document.activeElement as HTMLElement | null;
+    element.showModal();
+    field.focus();
+    field.select();
+    // Диалог убирается из DOM без close(): фокус возвращается на открывшую кнопку вручную.
+    return () => {
+      element.close?.();
+      queueMicrotask(() => { if (previous?.isConnected) previous.focus(); });
+    };
+  });
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="rename-project-title" oncancel={(event) => { event.preventDefault(); app.cancelRenameProject(); }}>

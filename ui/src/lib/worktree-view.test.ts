@@ -3,6 +3,9 @@ import { flushSync, mount, unmount } from "svelte";
 import Sidebar from "./Sidebar.svelte";
 import { app } from "./app.svelte";
 import { buildTree } from "./tree";
+import { inWorktree } from "./contextmenu";
+import { documentMenu, linkMenu } from "./menu-model";
+import { treeState } from "./tree-state.svelte";
 import { splitView, viewKey } from "./view-key";
 import type { ProjectInfo, WorktreeStatus } from "./types";
 
@@ -37,6 +40,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   for (const component of components.splice(0)) await unmount(component);
+  treeState.expanded.clear(); app.closeWorktree("quorum"); app.closeWorktree("avatar");
   document.body.innerHTML = ""; app.clearSelection(); app.current = null; app.projects = []; app.worktrees = []; app.wtTrees = {}; app.wtErrors = {};
   vi.clearAllMocks();
 });
@@ -159,4 +163,32 @@ it("worktree, которого больше нет, снимает выбор в
   (app as unknown as { applyWorktrees(list: WorktreeStatus[]): void }).applyWorktrees([avatar]);
   expect(app.selectionView).toBeNull();
   expect(app.selected.size).toBe(0);
+});
+
+it("документ, которого нет в основном checkout, рисуется в дереве worktree без ошибки", async () => {
+  const own = [...docs, { path: "docs/features/new.md", module: "features", title: "Новый", chunks: 1 }];
+  api.call.mockImplementation(async (method: string) => method === "tree" ? { docs_root: "docs", documents: own } : { accepted: true });
+  api.treeRead.mockResolvedValue({ status: "ok", docs_root: "docs", revision: "w", dirs: [], files: own.map((d) => ({ path: d.path, size: 1, modified: 1 })), problems: [] });
+  folder()!.querySelector<HTMLButtonElement>(".head .caret")!.click(); flushSync();
+  items()[0].querySelector<HTMLButtonElement>(".caret")!.click(); await settle();
+  items()[0].querySelector<HTMLButtonElement>('.row[data-folder-path="features"] .caret')!.click(); flushSync();
+  expect(items()[0].querySelector('.row[data-document-path="docs/features/new.md"]')).not.toBeNull();
+});
+
+it("вид worktree узнаётся по разметке, а меню в нём не несёт команд файла", () => {
+  const view = document.createElement("div");
+  view.innerHTML = '<div data-wt="quorum"><i id="row"></i></div><div data-worktree="quorum"><i id="tab"></i></div>'
+    + '<section class="document"><header><span data-testid="worktree-tag"></span></header><a id="doc"></a></section>'
+    + '<article class="doc"><span data-testid="worktree-plate"></span><a id="card"></a></article>'
+    + '<section class="document"><header></header><a id="main"></a></section>';
+  for (const id of ["row", "tab", "doc", "card"]) expect(inWorktree(view.querySelector(`#${id}`))).toBe(true);
+  expect(inWorktree(view.querySelector("#main"))).toBe(false);
+
+  const target = { path: "docs/features/a.md", state: "ready", inTree: true, worktree: true, tab: { others: 1, right: 0, canMove: true } };
+  const tabIds = ["tab.close", "tab.closeOthers", "tab.closeRight", "tab.move"];
+  expect(documentMenu({ ...target, place: "card" })).toEqual([]);
+  for (const place of ["tab", "header", "render"] as const) expect(documentMenu({ ...target, place }).map((item) => item.id)).toEqual(tabIds);
+  expect(documentMenu({ ...target, place: "editor" }).map((item) => item.id))
+    .toEqual(["text.undo", "text.redo", "text.cut", "text.copy", "text.paste", "text.selectAll", ...tabIds]);
+  for (const resolved of [true, false]) expect(linkMenu({ resolved, canCreate: true, worktree: true }).map((item) => item.id)).toEqual(["link.copy"]);
 });

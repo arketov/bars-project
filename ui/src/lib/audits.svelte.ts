@@ -22,6 +22,8 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 export interface KindFindings {
   items: AuditFindingsPage["items"];
   total: number;
+  /** Скрытые игнором: считаются, только когда обычный список пуст. */
+  hidden: number;
   next: number | null;
   loading: boolean;
   error: string | null;
@@ -29,7 +31,7 @@ export interface KindFindings {
   runId: number | null;
 }
 
-const emptyFindings = (): KindFindings => ({ items: [], total: 0, next: null, loading: false, error: null, runId: null });
+const emptyFindings = (): KindFindings => ({ items: [], total: 0, hidden: 0, next: null, loading: false, error: null, runId: null });
 
 export class AuditsStore {
   project = $state<string | null>(null);
@@ -195,8 +197,8 @@ export class AuditsStore {
     const removed = page.items.length - items.length;
     const next = page.next === null ? null : page.next - removed;
     this.findings = { ...this.findings, [kind]: { ...page, items, total: page.total - removed, next } };
-    // Идущий запрос мог прочитать список до игнора.
-    if (page.loading || (!items.length && next !== null)) await this.loadFindings(kind, true, true);
+    // Идущий запрос мог прочитать список до игнора. Опустевший список перечитывается и ради числа скрытых.
+    if (page.loading || !items.length) await this.loadFindings(kind, true, true);
   }
 
   /**
@@ -216,22 +218,26 @@ export class AuditsStore {
     this.findings = { ...this.findings, [kind]: { ...shown, loading: true } };
     try {
       const group = this.group(kind);
+      const query = { project, kind, include_gone: true, ...(group ? { group } : {}) };
       const page = await call<AuditFindingsPage>("audit_findings", {
-        project,
-        kind,
-        include_gone: true,
+        ...query,
         include_ignored: this.showIgnored,
-        ...(group ? { group } : {}),
         ...(!reset && current.next !== null ? { cursor: current.next } : {}),
       });
       if (version !== this.#version || seq !== this.#findingSeq[kind]) return;
       // Переключатель мог смениться, пока шёл запрос: устаревшую страницу не берём.
       if (this.group(kind) !== group) return;
       if (!reset && current.runId !== (page.run_id ?? null)) { await this.loadFindings(kind, true, true); return; }
+      // Пустой обычный список ещё не значит, что находок нет: все могли скрыть игнором.
+      let hidden = reset ? 0 : current.hidden;
+      if (reset && !this.showIgnored && page.total === 0) {
+        hidden = (await call<AuditFindingsPage>("audit_findings", { ...query, include_ignored: true })).total;
+        if (version !== this.#version || seq !== this.#findingSeq[kind] || this.group(kind) !== group) return;
+      }
       const items = reset ? page.items : [...current.items, ...page.items];
       this.findings = {
         ...this.findings,
-        [kind]: { items, total: page.total, next: page.next ?? null, loading: false, error: null, runId: page.run_id ?? null },
+        [kind]: { items, total: page.total, hidden, next: page.next ?? null, loading: false, error: null, runId: page.run_id ?? null },
       };
     } catch (error) {
       if (version !== this.#version || seq !== this.#findingSeq[kind]) return;

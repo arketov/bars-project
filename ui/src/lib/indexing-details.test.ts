@@ -137,6 +137,33 @@ it("navigates from the notification center to the correct project while its tree
   expect(document.querySelector("#notifications-panel")).toBeNull();
 });
 
+it("при «Нужна переиндексация» называет причину и ведёт к согласию вместо «Проверить сейчас»", () => {
+  app.projects = [{ ...project, state: "reindex_required" }];
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  expect(document.body.textContent).toContain("Нужна переиндексация");
+  expect(document.body.textContent).not.toContain("Индексация сейчас не идёт");
+  expect(document.body.textContent).not.toContain("Проверить сейчас");
+  [...document.querySelectorAll("button")].find(b => b.textContent === "Переиндексировать…")!.click();
+  expect(app.consentOpen).toBe(true);
+  app.consentOpen = false;
+});
+
+it("при пропавшей папке говорит о ней", () => {
+  app.projects = [{ ...project, state: "unavailable" }];
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  expect(document.body.textContent).toContain("Папка проекта не найдена");
+  expect(document.body.textContent).toContain("bars ничего не удалил");
+  expect(document.body.textContent).not.toContain("Индексация сейчас не идёт");
+});
+
+it("во время согласованной перестройки баннера о переиндексации нет", () => {
+  app.projects = [{ ...project, state: "reindex_required" }];
+  app.activity!.running = { ...project, project: project.path, kind: "rebuild", priority: "explicit", docs_done: 2, docs_total: 10, chunks_done: 3, chunks_per_second: 1, elapsed_seconds: 2, current_file: null, embed_device: "cpu", attempt: 0 };
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  expect(document.body.textContent).toContain("Идёт индексация");
+  expect(document.body.textContent).not.toContain("Нужна переиндексация");
+});
+
 async function openSettingsInApp() {
   vi.spyOn(app, "start").mockImplementation(() => {});
   vi.spyOn(theme, "start").mockImplementation(() => {});

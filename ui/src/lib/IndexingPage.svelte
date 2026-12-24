@@ -20,6 +20,8 @@
   const queued = $derived(activity?.queue.find((job) => job.project === project?.path) ?? null);
   const problems = $derived(activity?.problems.find((entry) => entry.project === project?.path) ?? null);
   const paused = $derived(activity?.paused ?? false);
+  /** Почему сверка не идёт сама: без согласия или без папки «Проверить сейчас» внизу страницы ничего не исправит. */
+  const blocked = $derived(!running && !queued && (project?.state === "reindex_required" || project?.state === "unavailable") ? project.state : null);
   const rebuilding = $derived(running?.kind === "rebuild" || queued?.kind === "rebuild");
   const percent = $derived(running ? percentOf(running.docs_done, running.docs_total) : 0);
   const left = $derived(running ? remainingSeconds(running.docs_done, running.docs_total, running.elapsed_seconds) : null);
@@ -63,10 +65,20 @@
           {problems.last_error}
         {:else if files.length}
           Индекс обновлён, кроме {files.length} {files.length === 1 ? "файла" : "файлов"}: они остались с ошибкой.
-        {:else}
+        {:else if !blocked}
           Индексация сейчас не идёт.
         {/if}
       </p>
+
+      {#if blocked === "reindex_required"}
+        <Banner kind="warn" title="Нужна переиндексация" text="Поиск по проекту ждёт вашего согласия на смену модели.">
+          <button class="btn sm" onclick={() => (app.consentOpen = true)}>Переиндексировать…</button>
+        </Banner>
+      {:else if blocked === "unavailable"}
+        <Banner kind="warn" title="Папка проекта не найдена" text="Она могла переехать, лежать на отключённом диске или в незагруженной папке OneDrive. bars ничего не удалил.">
+          <button class="btn sm" disabled={app.checking} onclick={() => app.recheck()}>{app.checking ? "Проверяем…" : "Проверить сейчас"}</button>
+        </Banner>
+      {/if}
 
       {#if rebuilding}
         <Banner
@@ -157,7 +169,7 @@
           {/if}
         </div>
         <p class="muted small">
-          Документ после правки ждёт паузу и индексируется один раз, когда правки стихли. «Проверить сейчас» не ждёт паузы.
+          Документ после правки ждёт паузу и индексируется один раз, когда правки стихли.{#if !blocked}{" "}«Проверить сейчас» не ждёт паузы.{/if}
         </p>
       {/if}
 
@@ -184,7 +196,7 @@
               {#if last.error}<p>{last.error}</p>{/if}
               {#if last.report?.problem_paths?.length}<ul>{#each last.report.problem_paths as path}<li class="mono">{path}</li>{/each}</ul>{/if}
             {:else if !app.indexingHistoryLoading}
-              <p>Подтверждённый итог недоступен: проход ещё не выполнялся или bars перезапускался. Это не подтверждает, что индекс актуален, — нажмите «Проверить сейчас».</p>
+              <p>Подтверждённый итог недоступен: проход ещё не выполнялся или bars перезапускался. Это не подтверждает, что индекс актуален{blocked ? "." : ", — нажмите «Проверить сейчас»."}</p>
             {/if}
           </div>
         </div>
@@ -238,7 +250,7 @@
         </p>
       {/if}
 
-      {#if !running && !queued && !files.length && !problems?.last_error}
+      {#if !running && !queued && !blocked && !files.length && !problems?.last_error}
         <div class="panel">
           <div class="cb">
             <div class="hrow">
@@ -276,15 +288,15 @@
   .n { width: 22px; height: 22px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); display: grid; place-items: center; font-size: var(--fs-sm); font-weight: 700; color: var(--muted); flex: none; }
   .q.now .n { background: var(--accent); border-color: transparent; color: var(--on-accent); }
   .why { color: var(--muted); font-size: var(--fs-sm); }
-  .grow { flex: 1; }
+  .grow { flex: 1; min-width: 0; }
   .errfile { padding: 10px 14px; border-bottom: 1px solid var(--line); }
   .errfile:last-child { border-bottom: 0; }
   .t { display: flex; align-items: center; gap: 10px; }
-  .t .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t .mono { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .t :global(svg) { color: var(--bad); flex: none; }
   .m { color: var(--muted); font-size: var(--fs-base); margin: 3px 0 0 25px; }
   .back { margin-top: 8px; }
   .sums { padding: 0 14px; margin: 8px 0; }
-  .doc .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .doc .mono { display: block; overflow-wrap: anywhere; }
   .why.err { color: var(--bad); }
 </style>

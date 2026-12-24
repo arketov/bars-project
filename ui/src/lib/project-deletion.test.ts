@@ -79,3 +79,28 @@ it("late project list and search cannot restore deleted project data", async () 
   await Promise.all([listing, searching]);
   expect(app.projects).toEqual([]); expect(app.current).toBeNull(); expect(app.results).toBeNull(); expect(app.searching).toBe(false);
 });
+
+it("close во время удаления открывает диалог снова, после ошибки — закрывает как «Отмена»", async () => {
+  const showModal = vi.fn(function(this: HTMLDialogElement) { this.setAttribute("open", ""); });
+  HTMLDialogElement.prototype.showModal = showModal;
+  app.requestDeleteProject(first.path); const host = show();
+  const dialog = host.querySelector("dialog")!;
+  let fail!: (reason: Error) => void;
+  invoke.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  const deleting = app.confirmDeletion(); flushSync();
+  dialog.dispatchEvent(new Event("close"));
+  expect(showModal).toHaveBeenCalledTimes(2); expect(app.deletingProject?.path).toBe(first.path);
+  fail(new Error("Нет доступа")); await deleting; flushSync();
+  expect(app.deleteError).toBe("Нет доступа");
+  dialog.dispatchEvent(new Event("close"));
+  expect(app.deletingProject).toBeNull(); expect(app.deleteError).toBeNull(); expect(showModal).toHaveBeenCalledTimes(2);
+});
+
+it("после «Отмены» фокус возвращается на открывшую кнопку", async () => {
+  const outside = document.createElement("button"); document.body.append(outside); outside.focus();
+  app.requestDeleteProject(first.path); const host = show();
+  [...host.querySelectorAll("button")].find(button => button.textContent === "Отмена")!.click();
+  // App.svelte убирает диалог через {#if}: здесь то же делает unmount.
+  await unmount(mounted.pop()!); await Promise.resolve();
+  expect(document.activeElement).toBe(outside);
+});

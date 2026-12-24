@@ -148,7 +148,9 @@
                 {#if page?.loading && !page.items.length}
                   <div class="skeleton" role="status" aria-label="Загрузка находок"></div>
                 {:else if page && page.items.length === 0}
-                  {#if !page.error}<p class="muted small">{emptyResultLabel(audit) || "Находок нет."}</p>{/if}
+                  {#if !page.error}
+                    <p class="muted small">{page.hidden ? `Все находки скрыты (${page.hidden}). Чтобы увидеть их, включите «Игнорируемые» вверху.` : emptyResultLabel(audit) || "Находок нет."}</p>
+                  {/if}
                 {:else if page}
                   {#each page.items as finding, index (index)}
                     <div class="finding" class:gone={finding.standing === "gone"} data-standing={finding.standing}>
@@ -230,7 +232,7 @@
   .overlap { display: inline-flex; align-items: center; gap: 6px; }
   .findings { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
   .finding { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 9px 11px; }
-  .finding.gone { opacity: .55; }
+  .finding.gone { border-style: dashed; }
   .finding > [data-ignore] { margin-top: 8px; }
   .reason { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; margin: 0 0 4px; font-size: var(--fs-base); }
   .tagname { font-weight: 600; }

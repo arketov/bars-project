@@ -7,6 +7,7 @@ import { buildTree } from './tree';
 import { entries } from './entries.svelte';
 import { keybindings } from './keybindings.svelte';
 import { call } from './api';
+import { treeState } from './tree-state.svelte';
 
 vi.mock('./api', async original => ({...await original<typeof import('./api')>(), call:vi.fn()}));
 const mounted: ReturnType<typeof mount>[] = [];
@@ -23,6 +24,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   entries.cancel(); for (const component of mounted.splice(0)) await unmount(component);
+  treeState.expanded.clear(); app.closeWorktree('quorum'); app.worktrees=[];
   document.body.innerHTML=''; keybindings.active={}; app.current=null; app.projects=[]; app.tree=[]; app.workerDown=null;
   vi.clearAllMocks();
 });
@@ -51,4 +53,18 @@ it('назначенная клавиша выбора программы рас
   oldDialog.dispatchEvent(new Event('close')); await settle();
   expect(document.querySelector('.sub')).not.toBeNull();
   send('Escape'); await settle(); expect(document.querySelector('.sub')).toBeNull(); expect(document.activeElement).toBe(parent);
+});
+it('строка файла worktree: ни меню файла основного checkout, ни клавиши Delete', async () => {
+  app.worktrees=[{name:'quorum',path:'C:/wt',branch:null,locked:null,delta:{state:'ready',documents:0,pending:0}}];
+  app.wtTrees={quorum:buildTree([{path:'docs/Тема.md',module:'.',title:'Тема',chunks:1}], 'docs')};
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid="worktree-folder"] .head .caret')!.click(); flushSync();
+  const item=document.querySelector<HTMLElement>('[data-testid="worktree-item"]')!;
+  item.querySelector<HTMLButtonElement>(':scope > .row .caret')!.click(); await settle();
+  item.querySelector<HTMLButtonElement>('.row[data-wt] .caret')!.click(); flushSync();
+  const row=item.querySelector<HTMLElement>('.row[data-wt][data-document-path]')!;
+  row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:10,clientY:10})); await settle();
+  expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  row.focus(); send('Delete'); await settle(); expect(entries.request).toBeNull();
+  send('F2'); await settle(); expect(entries.request).toBeNull();
 });

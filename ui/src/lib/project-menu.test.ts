@@ -72,7 +72,24 @@ it("Shift+F10 и стрелки обходят пункты; Escape/Tab закр
     }
     window.dispatchEvent(new KeyboardEvent("keydown", { key })); flushSync();
     expect(document.querySelector(".cmenu")).toBeNull();
+    expect(document.activeElement).toBe(project);
   }
+});
+
+it("после пункта меню проекта фокус на кнопке проекта: диалогу есть куда его вернуть", async () => {
+  const button = document.querySelector<HTMLButtonElement>("button.proj")!;
+  button.focus();
+  await open(document.querySelector(".proj b")!);
+  item("Переименовать…").click(); await settle();
+  expect(document.activeElement).toBe(button);
+  app.cancelRenameProject();
+  // Строка переключателя исчезает вместе с меню проектов.
+  button.click(); flushSync();
+  await open(document.querySelectorAll(".pitem b")[1]);
+  item("Переименовать…").click(); await settle();
+  expect(document.querySelector(".projmenu")).toBeNull();
+  expect(document.activeElement).toBe(button);
+  app.cancelRenameProject();
 });
 
 it("меню закрывается по внешнему клику, прокрутке, blur, resize и смене проекта", async () => {
@@ -126,4 +143,13 @@ it("у найденного подпроекта нет ни «Переимен�
   await open(document.querySelector(".proj b")!);
   expect(item("Переименовать…")).toBeUndefined();
   expect(item("Папка документации…")).toBeUndefined();
+});
+
+it("пробел на строке списка рядом с пропавшей папкой выбирает проект", async () => {
+  app.select = vi.fn(async () => {}) as typeof app.select;
+  app.projects = [{ ...first, state: "unavailable" }, second]; app.current = first.path; flushSync();
+  const event = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+  document.querySelectorAll(".litem")[1].dispatchEvent(event); await settle();
+  expect(app.select).toHaveBeenCalledWith(second.path);
+  expect(event.defaultPrevented).toBe(true);
 });

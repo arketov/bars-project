@@ -191,6 +191,7 @@
     // Уже активная вкладка не сообщает о смене, а подсветка могла быть снята.
     showInTree(panel);
     persist();
+    return panel;
   }
   async function reset() {
     menu = false;
@@ -229,10 +230,10 @@
     // Открытие из выдачи убирает нажатую кнопку из виду: фокус получает заголовок документа.
     const focus = globalOpen || !!doc.hit.fromSearch;
     if (globalOpen) globalSearch.close(false);
-    documentPanel(doc);
+    const panel = documentPanel(doc);
     if (focus) void tick().then(() => {
-      const section = [...host.querySelectorAll<HTMLElement>('section[data-document-path]')].find(node => node.dataset.documentPath === doc.hit.path);
-      const target = section?.querySelector<HTMLElement>('header');
+      // Заголовок ищется в своей вкладке: путь не различает основной checkout и копию worktree.
+      const target = panel?.view.content.element.querySelector<HTMLElement>('section[data-document-path] > header');
       if (!target) return;
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
@@ -286,9 +287,13 @@
             tab.element.querySelector<HTMLElement>(".dv-default-tab-action")?.click();
           });
           if (params.params.kind !== "document") return;
-          const path: string = params.params.hit.path;
+          let path: string = params.params.hit.path;
           tab.element.title = path;
-          renamed = params.api.onDidParametersChange((next) => { const moved = (next as unknown as PanelParams).hit?.path; if (moved) tab.element.title = moved; });
+          renamed = params.api.onDidParametersChange((next) => {
+            const moved = (next as unknown as PanelParams).hit?.path;
+            // Крестик и меню вкладки должны работать по новому пути, а не по тому, с которым вкладка создана.
+            if (moved) { path = moved; tab.element.title = moved; tab.element.dataset.documentPath = moved; }
+          });
           const tabView = splitView(String(params.params.project ?? ""));
           tab.element.dataset.documentPath = path;
           if (tabView.wt) {
@@ -322,7 +327,7 @@
         const model = $state<PanelModel>({ params: { kind: "search" }, foreground: false, attach });
         let id: string;
         return { element,
-          init: ({ params, api: panel }) => { id = panel.id; element.addEventListener("bars:close-document", () => panel.close()); models.set(id, model); model.params = params as unknown as PanelParams; model.initial = incoming; model.foreground = id === foreground; component = mount(WorkspacePanel, { target: element, props: { model } }); },
+          init: ({ params, api: panel }) => { id = panel.id; element.addEventListener("bars:close-document", () => panel.close()); element.addEventListener("bars:document-title", event => { panel.setTitle((event as CustomEvent<string>).detail); persist(); }); models.set(id, model); model.params = params as unknown as PanelParams; model.initial = incoming; model.foreground = id === foreground; component = mount(WorkspacePanel, { target: element, props: { model } }); },
           update: ({ params }) => { model.params = params as unknown as PanelParams; model.initial = incoming; },
           dispose: () => { models.delete(id); if (component) void unmount(component); },
         };
@@ -338,7 +343,8 @@
       if (event.project !== current) return;
       for (const panel of api.panels) {
         const params = panel.params as PanelParams;
-        if (params.kind !== "document" || !params.hit) continue;
+        // Переименован файл основного checkout: копия worktree осталась на прежнем пути.
+        if (params.kind !== "document" || !params.hit || splitView(params.project ?? "").wt) continue;
         const path = movedPath(params.hit.path, event.from, event.to);
         if (path !== params.hit.path) panel.api.updateParameters({ ...params, hit: { ...params.hit, path } });
       }
@@ -350,7 +356,7 @@
       if (event.project !== current) return;
       for (const panel of [...api.panels]) {
         const params = panel.params as PanelParams;
-        if (params.kind === "document" && params.hit && event.closed.includes(params.hit.path)) panel.api.close();
+        if (params.kind === "document" && params.hit && !splitView(params.project ?? "").wt && event.closed.includes(params.hit.path)) panel.api.close();
       }
     });
     const subscriptions = [api.onDidRemoveGroup(group => { if (!restoring) zones.removed(group); }), api.onDidLayoutChange(() => {
@@ -439,7 +445,7 @@
   .workspace { position: fixed; inset: 0; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
   .shared-surface { display:flex; flex-direction:column; flex:1; width:100%; height:100%; min-width:0; min-height:0; }
   .shared-surface :global(main), .shared-surface :global(aside) { flex:1; width:100%; min-height:0; min-width:0; }
-  nav .global-launch { margin-left:auto; display:flex; }
+  nav .global-launch { margin-left:auto; display:flex; min-width:20px; min-height:20px; place-content:center; align-items:center; }
   nav { display: flex; align-items: center; gap: 12px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
     .workspace-brand { display: flex; align-items: center; gap: 7px; margin-right: 12px; color: var(--text); font-size: var(--fs-md); }
     .logo { width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-size: var(--fs-lg); font-weight: 800; }

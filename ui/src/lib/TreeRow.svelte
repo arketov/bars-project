@@ -58,7 +58,7 @@
 
 <div class="node {node.kind}" class:open>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex: строка получает фокус для ContextMenu/Shift+F10. -->
-  <div class="row" use:treeCommandAdapter={node.path} data-menu-kind={wt ? undefined : isDir ? "folder" : "file"} data-menu-place={wt ? undefined : "tree"} data-document-path={node.documentPath} data-folder-path={isDir ? node.path : undefined} data-tree-node={node.path} data-tree-kind={node.kind} data-wt={wt ?? undefined} data-folder-kind={node.path === "." ? "Корневые документы" : node.kind === "module" ? "Модуль" : "Папка"} tabindex="-1" role="treeitem" aria-selected={selected} aria-expanded={isDir ? open : undefined} aria-label={title} onkeydown={keyboard}>
+  <div class="row" use:treeCommandAdapter={wt ? null : node.path} data-menu-kind={wt ? undefined : isDir ? "folder" : "file"} data-menu-place={wt ? undefined : "tree"} data-document-path={node.documentPath} data-folder-path={isDir ? node.path : undefined} data-tree-node={node.path} data-tree-kind={node.kind} data-wt={wt ?? undefined} data-folder-kind={node.path === "." ? "Корневые документы" : node.kind === "module" ? "Модуль" : "Папка"} tabindex="-1" role="treeitem" aria-selected={selected} aria-expanded={isDir ? open : undefined} aria-label={title} onkeydown={keyboard}>
     {#if isDir}
       <button class="caret" tabindex="-1" aria-label={open ? "Свернуть" : "Развернуть"} onclick={() => { if (!forceOpen) setOpened(!opened); }}>
         <Icon name="chevron-right" size={10} width={2} />
@@ -109,7 +109,7 @@
   .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .row[aria-selected="true"] { background: var(--accent-soft); }
   .row[aria-selected="true"] .nm { color: var(--accent-text); }
-  .caret { width: 18px; height: 18px; border: 0; background: none; display: grid; place-items: center; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); padding: 0; flex: none; }
+  .caret { width: 20px; height: 20px; margin-block: -1px; border: 0; background: none; display: grid; place-items: center; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); padding: 0; flex: none; }
   .open > .row .caret { transform: rotate(90deg); }
   label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
   label.directory { flex: 1; min-width: 0; }
@@ -123,7 +123,7 @@
   .dir > .row .nm { color: var(--muted); font-weight: 600; }
   .ct { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
   .kids { margin-left: 15px; padding-left: 6px; border-left: 1px solid var(--line); }
-  .spacer { width: 18px; flex: none; }
+  .spacer { width: 20px; flex: none; }
   .nested-mark { color: var(--faint); font-size: var(--fs-sm); flex: none; }
   label.nested-folder .nm { color: var(--faint); }
   .nested-open { border: 0; background: none; padding: 0 4px; color: var(--accent-text); font-size: var(--fs-sm); cursor: pointer; flex: none; }

@@ -6,7 +6,7 @@ import { catalog } from './keybindings';
 import { keybindings } from './keybindings.svelte';
 import { confirmClose } from './unsaved.svelte';
 import { adapterFor, type Adapter } from './command-adapters';
-import { documentAt, folderAt } from './contextmenu';
+import { documentAt, folderAt, inWorktree } from './contextmenu';
 import { call, copyText, documentAction, folderAction, folderTarget } from './api';
 import { documentTargets } from './link-picker';
 import type { SearchOutput } from './types';
@@ -33,7 +33,9 @@ export function workspaceCommands(options:WorkspaceCommands) {
   function capture():Target {
     const element=document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel=api.groups.find(group=>!!element && group.element.contains(element))?.activePanel ?? api.activePanel;
-    const doc=documentAt(element), folder=folderAt(element);
+    // Пути вида worktree совпадают с путями основного checkout: `target.*` по ним действовал бы на его файл.
+    const own=inWorktree(element)?null:element;
+    const doc=documentAt(own), folder=folderAt(own);
     const adapters=new Map<string,{adapter:Adapter;identity:string|number|undefined}>();
     for(const c of catalog) {const adapter=adapterFor(c.id,element);if(adapter)adapters.set(c.id,{adapter,identity:adapter.identity?.()});}
     return {project:app.current,docsRoot:app.docsRoot,panel:panel?.id,element,path:doc?.path??folder?.path,line:doc?.line,folder:!doc&&!!folder,adapters};
@@ -77,8 +79,9 @@ export function workspaceCommands(options:WorkspaceCommands) {
   }
   /** НФТ-5: вкладка с несохранёнными правками закрывается только после записи или решения пользователя. */
   async function closePanel(panel:IDockviewPanel):Promise<boolean> {
-    const params=panel.params as {kind?:string;hit?:{path:string}}|undefined;
-    if(params?.kind==='document'&&params.hit&&!(await confirmClose(app.current,params.hit.path))) return false;
+    // `project` вкладки — ключ вида: у копии worktree свой буфер, отдельный от документа основного checkout.
+    const params=panel.params as {kind?:string;project?:string;hit?:{path:string}}|undefined;
+    if(params?.kind==='document'&&params.hit&&!(await confirmClose(params.project??app.current,params.hit.path))) return false;
     panel.api.close(); return true;
   }
   function focus(id:string) {

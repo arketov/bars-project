@@ -52,3 +52,14 @@ it("диалог выделяет прежнее имя, отправляет ф
   document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await settle(); expect(document.querySelector('[role="alert"]')?.textContent).toBe("Не удалось записать");
 });
+
+it("после «Отмены» фокус возвращается на открывшую кнопку", async () => {
+  const outside = document.createElement("button"); document.body.append(outside); outside.focus();
+  app.requestRenameProject(first.path);
+  const host = document.createElement("div"); document.body.append(host);
+  component = mount(RenameProjectDialog, { target: host }); flushSync();
+  [...host.querySelectorAll("button")].find(button => button.textContent === "Отмена")!.click();
+  // App.svelte убирает диалог через {#if}: здесь то же делает unmount.
+  await unmount(component); component = undefined; await Promise.resolve();
+  expect(document.activeElement).toBe(outside);
+});

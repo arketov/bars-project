@@ -49,6 +49,7 @@ beforeEach(() => {
   app.current = "C:/a";
   app.tree = [];
   app.selected = new Set();
+  app.selectionView = null;
   app.graphFocus = null;
   app.activeDocument = null;
   app.results = null;
@@ -346,6 +347,21 @@ const finishSearch = (id: string, query: string, docs: number[]) => {
   app.results = { results: docs.map((d, i) => searchHit(d, 0.95 - i * 0.1)), applied: { results: docs.length, candidates: 50, rerank_candidates: 50, min_score: 0.1, score_kind: "rerank", clamped: false }, indexing: false, pending: 0 };
   app.displayed = { requestId: id, project: "C:/a", query, modules: [], files: [], limit: null };
 };
+
+it("выдача по worktree и выбор в worktree не дают вида запроса: граф есть только у основного checkout", async () => {
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  finishSearch("r1", "как работает граф", [3, 7, 11]);
+  app.displayed = { ...app.displayed!, wt: "feature-x" };
+  app.selectionView = "feature-x";
+  await settle();
+  expect(target.querySelector(".qbar")).toBeNull();
+  // Галочки перенесли в worktree уже после поиска по основному checkout.
+  app.displayed = { ...app.displayed!, requestId: "r2", wt: null };
+  await settle();
+  expect(target.querySelector(".qbar")).toBeNull();
+  expect(rpc.mock.calls.filter(([method]) => method === "graph_query_slice")).toHaveLength(0);
+});
 
 it("вид запроса: после поиска граф перестраивается вокруг запроса, «Общий вид» возвращает проект, новый поиск включает вид снова", async () => {
   component = mount(PhysicalGraph, { target });
@@ -892,6 +908,24 @@ it("Escape и нажатие мимо закрывают меню и леген�
   press(document.activeElement!);
   expect(target.querySelector(".legend")).toBeNull();
   expect(document.activeElement).toBe(target.querySelector(".pgw"));
+});
+
+it("возврат из списка на карту при открытой легенде оставляет фокус на кнопке вида", async () => {
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  target.querySelector<HTMLButtonElement>('[aria-label="Настройки графа"]')!.click();
+  await settle();
+  button("Легенда и шкала силы")!.click();
+  await settle();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Закрыть легенду");
+  for (const name of ["Показать списком", "Показать карту"]) {
+    const toggle = target.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
+    toggle.focus();
+    toggle.click();
+    await settle();
+  }
+  expect(target.querySelector(".legend")).not.toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Показать списком");
 });
 
 it("в списке настройки и «Анализ» открываются, а масштаб и «Вписать» выключены с причиной", async () => {

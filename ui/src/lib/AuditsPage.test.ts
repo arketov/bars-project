@@ -107,6 +107,23 @@ it("числовое расхождение показывает оба исто
   flash.mockRestore();
 });
 
+it("когда все находки вида скрыты, карточка называет скрытые, а не пустой запуск", async () => {
+  const ignored = new Set<unknown>();
+  const base = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (method, params) => {
+    if (method === "audit_ignore") { ignored.add(params?.fingerprint); return { ignored: true }; }
+    if (method !== "audit_findings") return base(method, params);
+    const items = findings.broken_links.filter(f => params?.include_ignored || !ignored.has(f.fingerprint));
+    return { run_id: 1, items, total: items.length };
+  });
+  const host = show(AuditsPage); await settle();
+  const c = card(host, "Битые ссылки"); button(c, "Показать находки")!.click(); await settle();
+  button(c, "Игнорировать")!.click(); await settle();
+  button(c, "Игнорировать")!.click(); await settle();
+  expect(c.textContent).toContain("Все находки скрыты (2)");
+  expect(c.textContent).not.toContain("Ничего не найдено");
+});
+
 it("после «Игнорировать» фокус идёт на соседнюю находку, из пустого списка — на «Скрыть находки»", async () => {
   const base = invoke.getMockImplementation()!;
   invoke.mockImplementation(async (method, params) => {
@@ -155,7 +172,7 @@ it("показывает виды с состоянием, временем и �
   expect(button(dups, "Показать находки")!.disabled).toBe(true);
 });
 
-it("находки раскрываются под строкой вида: новые отмечены, исчезнувшие серые, клик открывает документ", async () => {
+it("находки раскрываются под строкой вида: новые отмечены, исчезнувшие помечены, клик открывает документ", async () => {
   const open = vi.spyOn(app, "openDocument").mockResolvedValue(undefined);
   const host = show(AuditsPage);
   await settle();

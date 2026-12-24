@@ -142,10 +142,23 @@ it("в узкой панели фокус переходит на «К спис�
   const host = show(NewTopicsPage);
   await settle();
   const row = host.querySelector<HTMLButtonElement>('[data-new-topic-id="1"]')!;
+  // CSS компонента в vitest не применяется: ширину панели изображает display кнопки.
+  button(host, "К списку")!.style.display = "inline-flex";
   row.click();
   await settle();
   expect(document.activeElement).toBe(button(host, "К списку"));
   button(host, "К списку")!.click();
+  await settle();
+  expect(document.activeElement).toBe(row);
+});
+
+it("в широкой панели фокус остаётся на строке темы", async () => {
+  const host = show(NewTopicsPage);
+  await settle();
+  const row = host.querySelector<HTMLButtonElement>('[data-new-topic-id="1"]')!;
+  button(host, "К списку")!.style.display = "none";
+  row.focus();
+  row.click();
   await settle();
   expect(document.activeElement).toBe(row);
 });
@@ -164,7 +177,15 @@ it("пустой список объясняет, что здесь появит
   await settle();
   expect(host.textContent).toContain("Новых тем пока нет");
   expect(host.textContent).toContain("Содержимое внешних чатов не читается");
+  expect(host.textContent).toContain("собираются сами");
   expect(host.querySelector('[role="alert"]')).toBeNull();
+
+  enabled = false;
+  await app.topics.load();
+  await settle();
+  expect(host.textContent).toContain("Включите сбор");
+  expect(host.textContent).not.toContain("собираются сами");
+  enabled = true;
 
   app.topics.bind(null);
   app.topics.bind(project.path);

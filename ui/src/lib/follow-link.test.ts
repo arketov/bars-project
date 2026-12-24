@@ -4,11 +4,13 @@ import MissingLinkDialog from "./MissingLinkDialog.svelte";
 import { missingLinkPath, followLink } from "./follow-link.svelte";
 import { app } from "./app.svelte";
 import { buildTree } from "./tree";
+import { BarsError } from "./types";
+import { viewKey } from "./view-key";
 const api = vi.hoisted(() => ({ entryCreateDoc: vi.fn(), call: vi.fn(), inTauri: () => false }));
 vi.mock("./api", () => ({...api, joinPath: (a: string,b: string) => `${a}/${b}`}));
 
 describe("переход по ссылке в никуда", () => {
-  beforeEach(() => { followLink.pending = null; followLink.error = ""; app.current = "project"; app.docsRoot = "docs"; app.tree = []; vi.clearAllMocks(); });
+  beforeEach(() => { followLink.pending = null; followLink.error = ""; app.current = "project"; app.docsRoot = "docs"; app.tree = []; app.wtTrees = {}; vi.clearAllMocks(); });
   it("имя рядом с источником; путь — от корня документации; alias и якорь не входят в имя", () => {
     expect(missingLinkPath("docs/a/x.md","docs","Новая тема#часть|текст",true)).toBe("docs/a/Новая тема.md");
     expect(missingLinkPath("docs/a/x.md","docs","b/Новая.md|текст",true)).toBe("docs/b/Новая.md");
@@ -38,6 +40,46 @@ describe("переход по ссылке в никуда", () => {
     api.entryCreateDoc.mockResolvedValue({status:"error",message:"Уже есть",kind:"exists"});
     await followLink.create();
     expect(followLink.error).toBe("Уже есть"); expect(followLink.pending).not.toBeNull(); open.mockRestore();
+  });
+
+  const documents = (...paths: string[]) => buildTree(paths.map(path => ({path,title:path,module:"a",chunks:1})),"docs");
+
+  it("ссылка из документа worktree открывает файл той же копии, в том числе отсутствующий в основном дереве", async () => {
+    app.tree = documents("docs/a/y.md");
+    app.wtTrees = {"ветка": documents("docs/a/y.md","docs/a/только тут.md")};
+    const open = vi.spyOn(app,"openDocument").mockResolvedValue();
+    await followLink.open("project","docs/a/x.md","y",true,"ветка");
+    expect(open).toHaveBeenLastCalledWith(expect.objectContaining({path:"docs/a/y.md",wt:"ветка"}));
+    await followLink.open("project","docs/a/x.md","только тут",true,"ветка");
+    expect(open).toHaveBeenLastCalledWith(expect.objectContaining({path:"docs/a/только тут.md",wt:"ветка"}));
+    expect(followLink.pending).toBeNull(); open.mockRestore();
+  });
+  it("пока дерево worktree не читали, наличие цели проверяется чтением копии, а не основным деревом", async () => {
+    app.tree = documents("docs/b/y.md");
+    const open = vi.spyOn(app,"openDocument").mockResolvedValue();
+    api.call.mockImplementation(async (_method: string, params: {path: string}) => {
+      if (params.path !== "./docs/b/y.md") throw new BarsError("нет файла","file_not_found");
+      return {title:"y",text:""};
+    });
+    await followLink.open("project","docs/a/x.md","y",true,"ветка");
+    expect(api.call).toHaveBeenCalledWith("read", expect.objectContaining({project:"project",wt:"ветка",path:"./docs/b/y.md"}));
+    expect(open).toHaveBeenLastCalledWith(expect.objectContaining({path:"docs/b/y.md",wt:"ветка"}));
+    open.mockClear(); api.call.mockRejectedValue(new BarsError("нет файла","file_not_found"));
+    await followLink.open("project","docs/a/x.md","y",true,"ветка");
+    expect(open).not.toHaveBeenCalled();
+    expect(followLink.pending).toEqual({project:"project",path:"docs/a/y.md",wt:"ветка"});
+    open.mockRestore();
+  });
+  it("отсутствующая цель ссылки из worktree создаётся и открывается в нём", async () => {
+    app.wtTrees = {"ветка": []};
+    const open = vi.spyOn(app,"openDocument").mockResolvedValue(); const load = vi.spyOn(app,"loadWorktreeTree").mockResolvedValue();
+    await followLink.open("project","docs/a/x.md","Новая",true,"ветка");
+    api.entryCreateDoc.mockResolvedValue({status:"ok",path:"docs/a/Новая.md"});
+    await followLink.create();
+    expect(api.entryCreateDoc).toHaveBeenCalledWith(viewKey("project","ветка"),"docs/a","Новая.md");
+    expect(load).toHaveBeenCalledWith("ветка");
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({path:"docs/a/Новая.md",wt:"ветка"}));
+    open.mockRestore(); load.mockRestore();
   });
 
   it("диалог показывает рассчитанный путь, создаёт по кнопке и оставляет отказ видимым", async () => {

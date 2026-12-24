@@ -88,6 +88,10 @@
       case "Escape":
         if (filterText !== "") filterText = ""; else closeMenu(true);
         break;
+      case "Tab":
+        // Без preventDefault: с кнопки проекта обычный Tab или Shift+Tab уходит дальше.
+        closeMenu(true);
+        return;
       case "ArrowDown":
         go(inField ? items[0] : items[Math.min(at + 1, items.length - 1)]);
         break;
@@ -240,7 +244,8 @@
           <button
             class="padd"
             onclick={() => {
-              menuOpen = false;
+              // Кнопка исчезнет вместе с меню: диалогу выбора корня нужно куда вернуть фокус.
+              closeMenu(true);
               void app.addProject();
             }}
           >
@@ -313,7 +318,7 @@
           role="button"
           tabindex="0"
           onclick={() => pick(project.path)}
-          onkeydown={(event) => event.key === "Enter" && pick(project.path)}
+          onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void pick(project.path); } }}
         >
           <span class="dot {d.cls}"></span>
           <span class="pn"><b>{project.name}</b><small>{d.text}</small></span>
@@ -360,7 +365,7 @@
   .pitem .pn small { white-space: normal; }
   .pitem.on .pn b { color: var(--accent-text); }
   .pitem.ctx .pn b, .pitem.ctx .pn small { color: var(--faint); font-weight: 500; }
-  .chev { flex: none; width: 16px; height: 16px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--muted); border-radius: var(--r-xs); transition: transform var(--motion-fast) var(--ease-out); }
+  .chev { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--muted); border-radius: var(--r-xs); transition: transform var(--motion-fast) var(--ease-out); }
   .chev:hover { background: var(--line); }
   .chev.open { transform: rotate(90deg); }
   .chev.none { visibility: hidden; }
@@ -372,8 +377,8 @@
   .filter input { width: 100%; height: 24px; padding: 2px 6px 2px 24px; font-size: var(--fs-xs); border-radius: var(--r-xs); border: 1px solid var(--line); background: var(--panel-2); outline: none; }
   .filter input:focus { border-color: var(--accent); background: var(--panel); }
   .filter > :global(svg) { position: absolute; left: 6px; top: 5px; color: var(--faint); }
-  .filter input:not(:placeholder-shown) { padding-right: 22px; }
-  .filter-clear { position: absolute; right: 3px; top: 3px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); }
+  .filter input:not(:placeholder-shown) { padding-right: 24px; }
+  .filter-clear { position: absolute; right: 3px; top: 2px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); }
   .filter-clear:hover { background: var(--accent-soft); color: var(--accent-text); }
   .reset-scope { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); } .reset-scope:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); } .reset-scope:disabled { color: var(--faint); cursor: default; }
   .tree { flex: 1; overflow-y: auto; padding: 2px 8px 10px; min-height: 0; }

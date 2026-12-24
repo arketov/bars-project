@@ -3,10 +3,28 @@
   import { app } from "./app.svelte";
   let dialog: HTMLDialogElement;
   let cancel: HTMLButtonElement;
-  onMount(() => { dialog.showModal(); cancel.focus(); });
+  onMount(() => {
+    const element = dialog;
+    const previous = document.activeElement as HTMLElement | null;
+    element.showModal();
+    cancel.focus();
+    // Диалог убирается из DOM без close(): фокус возвращается на открывшую кнопку вручную.
+    return () => {
+      element.close?.();
+      queueMicrotask(() => { if (previous?.isConnected) previous.focus(); });
+    };
+  });
+
+  // Повторный Escape Chromium вправе не отменить: во время удаления диалог открывается снова, иначе закрытие равно «Отмене».
+  function closed(event: Event) {
+    const element = event.currentTarget as HTMLDialogElement;
+    if (!element.isConnected || !app.deletingProject) return;
+    if (app.deleteBusy) element.showModal();
+    else app.cancelDeletion();
+  }
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="delete-title" oncancel={(event) => { event.preventDefault(); app.cancelDeletion(); }}>
+<dialog bind:this={dialog} aria-labelledby="delete-title" oncancel={(event) => { event.preventDefault(); app.cancelDeletion(); }} onclose={closed}>
   <h2 id="delete-title">Удалить проект «{app.deletingProject?.name}»?</h2>
   <p class="path mono">{app.deletingProject?.path}</p>
   <p>Удалятся регистрация, индекс, локальные настройки и задания bars. Отменить удаление нельзя.</p>
@@ -29,6 +47,6 @@
   p { line-height: 1.6; }
   .path { overflow-wrap: anywhere; font-size: var(--fs-sm); }
   footer { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; }
-  .btn.danger { background: var(--bad); color: white; }
+  .btn.danger { background: var(--bad); color: var(--on-bad); }
   .error { color: var(--bad); }
 </style>

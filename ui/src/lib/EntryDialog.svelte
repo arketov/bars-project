@@ -144,5 +144,5 @@
   .refs li { display: grid; gap: 1px; margin: 6px 0; }
   .refs small { color: var(--muted); font-size: var(--fs-sm); }
   summary { cursor: pointer; font-size: var(--fs-base); margin-top: 6px; }
-  .btn.danger { background: var(--bad); color: white; }
+  .btn.danger { background: var(--bad); color: var(--on-bad); }
 </style>

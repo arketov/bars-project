@@ -13,6 +13,7 @@ import { settings } from "./settings.svelte";
 import { BarsError, type SettingsOutput } from "./types";
 import { keybindings } from './keybindings.svelte';
 import { treeState } from './tree-state.svelte';
+import { viewKey } from './view-key';
 vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), call: vi.fn() }));
 let component: ReturnType<typeof mount> | undefined;
 const project = { path: "C:/А", name: "А", docs_root: "docs", state: "ready" as const, modules: [{ name: "manual", documents: 1 }] };
@@ -485,4 +486,73 @@ it.each([false, true])("проект хранит свою ширину отде
   expect(JSON.parse(localStorage.getItem(layoutKey(next.path))!).zones.rightWidth).toBeUndefined();
   app.current=project.path; flushSync(); await settle();
   expect(JSON.parse(localStorage.getItem(layoutKey(project.path))!).zones.rightWidth).toBe(530);
+});
+
+const tabs = () => Object.values(JSON.parse(localStorage.getItem(layoutKey(project.path))!).layout.panels)
+  .filter((p: any) => p.params?.kind === "document").map((p: any) => `${p.params.project === project.path ? "main" : "copy"}:${p.params.hit.path}`).sort();
+const openDoc = async (path: string, wt?: string, patch: { missing?: boolean; fromSearch?: boolean } = {}) => {
+  app.viewer = { hit: { ...hit(path), ...(wt ? { wt } : {}), ...(patch.fromSearch ? { fromSearch: true } : {}) }, title: path, text: patch.missing ? "" : "# А", missing: !!patch.missing };
+  flushSync(); await settle();
+};
+const answerRead = (title: string) => vi.mocked(call).mockImplementation(async method => method === "read" ? { title, text: "Текст" } : new Promise(() => {}));
+
+it("перенос и удаление в основном checkout не трогают вкладку копии worktree", async () => {
+  answerRead("Новый");
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md"); await openDoc("docs/a.md", "ветка");
+  await moved.accept({ project: project.path, from: "docs/a.md", to: "docs/new.md" }); flushSync(); await settle();
+  expect(tabs()).toEqual(["copy:docs/a.md", "main:docs/new.md"]);
+  moved.trashed(project.path, "docs/new.md"); flushSync(); await settle();
+  expect(tabs()).toEqual(["copy:docs/a.md"]);
+});
+it("«Закрыть вкладку» у отсутствующего документа worktree закрывает его, а не одноимённый основной", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/gone.md"); await openDoc("docs/gone.md", "ветка", { missing: true });
+  const copy = [...document.querySelectorAll('section[data-document-path="docs/gone.md"]')].find(s => s.querySelector('[data-testid="worktree-tag"]'))!;
+  [...copy.querySelectorAll("button")].find(b => b.textContent === "Закрыть вкладку")!.click(); flushSync(); await settle();
+  expect(tabs()).toEqual(["main:docs/gone.md"]);
+});
+it("после переименования подпись вкладки получает новое название и сохраняется в раскладке", async () => {
+  answerRead("new.md");
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md");
+  await moved.accept({ project: project.path, from: "docs/a.md", to: "docs/new.md" }); flushSync(); await settle();
+  expect(document.querySelector('[data-workspace-panel="document:docs/a.md"]')?.textContent).toContain("new.md");
+  const saved = JSON.parse(localStorage.getItem(layoutKey(project.path))!);
+  expect(saved.layout.panels[documentId("docs/new.md")].title).toBe("new.md");
+});
+it("переход по «Не записано» не меняет название открытой вкладки на путь файла", async () => {
+  answerRead("Руководство");
+  app.tree = [{ path: ".", name: ".", label: "(корень)", kind: "module", chunks: 1, children: [
+    { path: "a.md", name: "a.md", label: "a.md", kind: "file", chunks: 1, children: [], documentPath: "docs/a.md", title: "Руководство" },
+  ] }];
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await app.openDocument(hit("docs/a.md")); flushSync(); await settle();
+  const buffer = editors.get(project.path, "docs/a.md")!;
+  buffer.edit("моя");
+  app.openSearchUnsaved("docs/a.md"); flushSync(); await settle();
+  expect(document.querySelector('[data-workspace-panel="document:docs/a.md"]')?.textContent).toContain("Руководство");
+  const saved = JSON.parse(localStorage.getItem(layoutKey(project.path))!);
+  expect(saved.layout.panels[documentId("docs/a.md")].title).toBe("Руководство");
+  editors.discard(buffer);
+});
+it("результат из worktree получает фокус на своей вкладке, а не на одноимённой основной", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md"); await openDoc("docs/a.md", "ветка", { fromSearch: true });
+  const focused = document.activeElement as HTMLElement;
+  expect(focused.tagName).toBe("HEADER");
+  expect(focused.closest("section")!.querySelector('[data-testid="worktree-tag"]')).not.toBeNull();
+});
+it("диалог несохранённого называет копию worktree отдельно от основного документа", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md"); await openDoc("docs/a.md", "ветка");
+  const buffers = [editors.get(project.path, "docs/a.md")!, editors.get(viewKey(project.path, "ветка"), "docs/a.md")!];
+  for (const buffer of buffers) { buffer.edit("моя"); buffer.status = "conflict"; buffer.diskRevision = "внешняя"; }
+  await openFromMenu('Сбросить раскладку');
+  const items = [...document.querySelectorAll('[role="alertdialog"] li')].map(li => li.textContent!);
+  expect(items).toHaveLength(2);
+  expect(items.filter(text => text.includes("worktree · ветка"))).toHaveLength(1);
+  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(b => b.textContent === 'Вернуться')!.click(); await settle();
+  buffers.forEach(buffer => editors.discard(buffer));
 });

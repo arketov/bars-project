@@ -107,6 +107,11 @@
   });
   let backlinks = $state<DocumentLinks | null>(null), backlinksError = $state(""), backlinksOpen = $state(false), backlinksHeight = $state(140);
   let section = $state<HTMLElement>();
+  // Подпись вкладки задаётся при её создании: новое название после переименования или переноса окно получает отсюда.
+  $effect(() => {
+    const title = doc && !doc.missing ? doc.title : null;
+    if (title !== null) untrack(() => section?.dispatchEvent(new CustomEvent("bars:document-title", { bubbles: true, detail: title })));
+  });
   const clampHeight = (value: number) => Math.max(48, Math.min(value, (section?.clientHeight ?? 400) * 0.7));
   function resizeBacklinks(event: PointerEvent) {
     event.preventDefault();
@@ -134,7 +139,7 @@
   });
   const openPath = (path: string, title: string | undefined, line = 0) => void app.openDocument({ path, title: linkTitle(title, path), first_line: line, last_line: line, ...(view.wt ? { wt: view.wt } : {}) });
   const openIncoming = (item: IncomingLink) => openPath(item.path, item.title, item.lines[0] ?? 0);
-  const openOutgoing = (item: OutgoingLink) => { if (item.target) openPath(item.target, item.target_title); else void documentLink.open(view.project, hit.path, item.raw, item.kind === "wiki"); };
+  const openOutgoing = (item: OutgoingLink) => { if (item.target) openPath(item.target, item.target_title); else void documentLink.open(view.project, hit.path, item.raw, item.kind === "wiki", view.wt); };
   /** Документы проекта из того же поиска, что и в главном окне (по смыслу), для выбора по `[[`; порядок — как в выдаче. */
   async function semanticLinks(query: string) {
     const output = await call<SearchOutput>("search", { cwd: view.project, project: view.project, ...(view.wt ? { wt: view.wt } : {}), query, modules: [], files: [], limit: 10 });
@@ -146,11 +151,11 @@
     const link = (event.target as HTMLElement).closest<HTMLElement>("a[data-doc-link], a[data-wiki-link]");
     if (!link) return;
     event.preventDefault();
-    void documentLink.open(view.project, hit.path, link.dataset.wikiLink ?? link.dataset.docLink ?? "", link.dataset.wikiLink !== undefined);
+    void documentLink.open(view.project, hit.path, link.dataset.wikiLink ?? link.dataset.docLink ?? "", link.dataset.wikiLink !== undefined, view.wt);
   }
-  /** Закрывает свою вкладку тем же крестиком, что и мышь: проверка правок и список переполнения Dockview работают как обычно. */
+  /** Свою вкладку закрывает окно: поиск крестика по пути спутал бы копию worktree с основной. Правок здесь нет — файла не было. */
   function closeTab() {
-    document.querySelector<HTMLElement>(`[data-workspace-panel][data-document-path="${CSS.escape(hit.path)}"] .dv-default-tab-action`)?.click();
+    section?.dispatchEvent(new CustomEvent("bars:close-document", { bubbles: true }));
   }
   /** Файла нет — открываем пустой черновик; на диске он появится при первой правке (editor-design.md, Т-32). */
   function createFile() {
@@ -311,7 +316,8 @@
         <div class="bl-grip" role="separator" aria-orientation="horizontal" aria-label="Высота панели ссылок" tabindex="0" onpointerdown={resizeBacklinks} onkeydown={resizeBacklinksByKey}></div>{/if}
       <button class="bl-head" aria-expanded={backlinksOpen} onclick={() => backlinksOpen = !backlinksOpen}>Ссылки{backlinks ? ` · входящих ${backlinks.incoming.length}, исходящих ${backlinks.outgoing.length}` : ""}</button>
       {#if backlinksOpen}<div class="bl-list" style:height="{backlinksHeight}px">
-        {#if backlinksError}<p class="bl-note" role="alert">Не удалось получить ссылки: {backlinksError}</p>
+        {#if view.wt}<p class="bl-note">У копии worktree список ссылок не читается.</p>
+        {:else if backlinksError}<p class="bl-note" role="alert">Не удалось получить ссылки: {backlinksError}</p>
         {:else if !backlinks}<p class="bl-note" role="status">Чтение…</p>
         {:else if !backlinks.known}<p class="bl-note">Документа нет среди файлов проекта на диске.</p>
         {:else}

@@ -4,7 +4,16 @@
   import type { RootChoice } from "./api";
   let dialog: HTMLDialogElement;
   let choice = $state<RootChoice>(app.rootChoice?.suggested ?? "all");
-  onMount(() => dialog.showModal());
+  onMount(() => {
+    const element = dialog;
+    const previous = document.activeElement as HTMLElement | null;
+    element.showModal();
+    // Диалог убирается из DOM без close(): фокус возвращается на открывшую кнопку вручную.
+    return () => {
+      element.close?.();
+      queueMicrotask(() => { if (previous?.isConnected) previous.focus(); });
+    };
+  });
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="project-root-title" oncancel={(event) => { event.preventDefault(); app.cancelRoot(); }}>

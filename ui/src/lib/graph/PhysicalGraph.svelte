@@ -216,6 +216,8 @@
     const results = app.results;
     const shown = app.displayed;
     if (!results || !shown || shown.project !== project()) return null;
+    // У worktree графа нет (ТР-9): его выдача легла бы на одноимённые документы основного checkout.
+    if (shown.wt || app.selectionView !== null) return null;
     if (JSON.stringify({ modules: shown.modules, files: shown.files }) !== JSON.stringify(app.scope)) return null;
     // Поиск окна — один список (режимов «со связями» и «отношения» в нём нет): граф рисует вид запроса по его разделам.
     const requested: RetrievalKind = "hybrid";
@@ -990,6 +992,9 @@
   }
 
   const focusFirst = (element: HTMLElement) => { element.querySelector("button")?.focus(); };
+  /** Легенда берёт фокус только при открытии: после «списка» она монтируется заново, а фокус остаётся на кнопке вида. */
+  let focusLegend = false;
+  const focusOpenedLegend = (element: HTMLElement) => { if (focusLegend) focusFirst(element); focusLegend = false; };
   /** Карты на экране нет: масштаб, «Вписать» и легенда относятся только к ней. */
   const offMap = $derived(view !== "map" || !!rendererError);
   const OFF_MAP = "Сначала вернитесь к карте";
@@ -1040,7 +1045,7 @@
       "graph.collapse": full(() => void toggleExpand(expandedOwner()!), () => (!query && !localView && expandedOwner() !== null ? undefined : "Выберите раскрытый документ")),
       "graph.local": onDocument(startLocal),
       "graph.project": full(() => { goGeneral(); leaveQuery(); }, () => (query || localView || pathView || inboundView || sem ? undefined : "Уже показан общий граф")),
-      "graph.query": full(enterQuery, () => (query ? "Граф запроса уже показан" : queryInput() ? undefined : "Сначала выполните поиск")),
+      "graph.query": full(enterQuery, () => (query ? "Граф запроса уже показан" : queryInput() ? undefined : app.displayed?.wt ? "Граф есть только у основного checkout" : "Сначала выполните поиск")),
       "graph.pathStart": onDocument(startPath),
       "graph.pathEnd": full(find, () => (pathView && pathView.to === null ? undefined : "Сначала начните путь: «Путь до…»")),
       "graph.pathNext": full(() => shiftPath(1), variants),
@@ -1054,7 +1059,7 @@
       "graph.zoomOut": map(() => zoomAt(0.8), onMap),
       "graph.fit": map(() => fit(), onMap),
       "graph.list": full(() => { view = view === "list" ? "map" : "list"; }),
-      "graph.legend": full(() => { legendOpen = !legendOpen; popover = null; }, onMap),
+      "graph.legend": full(() => { legendOpen = !legendOpen; focusLegend = legendOpen; popover = null; }, onMap),
     };
   }
 
@@ -2022,7 +2027,7 @@
   {#if !mini}
     <h4>Обновление графа</h4>
     <label class="opt" title="Какой слой перестраивает кнопка «Обновить граф»"><span>Слой</span><select aria-label="Слой для обновления" bind:value={buildLayer} disabled={building}><option value="all">Все слои</option><option value="structure">Структура</option><option value="semantic">Отношения</option><option value="similarity">Близость</option></select></label>
-    <button class="reset" aria-expanded={legendOpen} disabled={offMap} title={offMap ? OFF_MAP : undefined} onclick={() => { legendOpen = !legendOpen; popover = null; }}>Легенда и шкала силы</button>
+    <button class="reset" aria-expanded={legendOpen} disabled={offMap} title={offMap ? OFF_MAP : undefined} onclick={() => { legendOpen = !legendOpen; focusLegend = legendOpen; popover = null; }}>Легенда и шкала силы</button>
     <details class="facts">
       <summary>Сведения</summary>
       <table aria-label="Сведения о графе">
@@ -2350,7 +2355,7 @@
         {/if}
       {/if}
       {#if legendOpen && !mini}
-        <section class="legend" aria-label="Легенда графа" use:focusFirst>
+        <section class="legend" aria-label="Легенда графа" use:focusOpenedLegend>
           <button class="close" aria-label="Закрыть легенду" title="Закрыть легенду" onclick={() => { host.focus({ preventScroll: true }); legendOpen = false; }}>×</button>
           <h4>Виды связей</h4>
           {#each EDGE_KINDS as kind (kind)}

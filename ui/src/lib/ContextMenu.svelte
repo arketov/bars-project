@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { app } from "./app.svelte";
   import { call, copyText, documentEditors, folderTarget, folderAction, type FolderTarget } from "./api";
-  import { documentAt, folderAt, folderItems, itemsFor, place, projectAt, projectItems, run, textField, topicAt, treeEntryAt, type MenuItem } from "./contextmenu";
+  import { documentAt, folderAt, folderItems, inWorktree, itemsFor, place, projectAt, projectItems, run, textField, topicAt, treeEntryAt, type MenuItem } from "./contextmenu";
   import type { TopicDetail } from "./new-topics";
   import AppearancePicker from "./AppearancePicker.svelte";
   import { canStyleFolder, keyOf } from "./appearance";
@@ -105,8 +105,10 @@
       found.splice(0, found.length, ...topicMenu(app.topics.busy));
     }
     const nearest = menuTargetAt(event.target);
-    const directory = !textField(event.target) && nearest?.hasAttribute("data-folder-path") && folderAt(event.target);
-    const entry = !textField(event.target) && current && nearest?.hasAttribute('data-tree-node') ? treeEntryAt(nearest) : null;
+    // Пути вида worktree совпадают с путями основного checkout: меню его файлов и папок им не даётся.
+    const worktree = inWorktree(nearest);
+    const directory = !worktree && !textField(event.target) && nearest?.hasAttribute("data-folder-path") && folderAt(event.target);
+    const entry = !worktree && !textField(event.target) && current && nearest?.hasAttribute('data-tree-node') ? treeEntryAt(nearest) : null;
     if (directory && current) {
       // Контекст ОС закрепляет бэкенд; запоздавшая проверка не воскрешает меню.
       returnFocus = directory.element;
@@ -131,13 +133,14 @@
     if (path && app.projects.some(p => p.path === path)) {
       project = path;
       openedCurrent = app.current;
+      returnFocus = nearest;
       found.unshift(...withDocsRoot(projectItems(app.projects.find(p => p.path === path)?.discovered === true)));
     }
     const file = !folder && !project && !textField(event.target) && nearest?.hasAttribute('data-document-path') && documentAt(nearest);
     if (file && app.current) {
       document = { ...file, project: app.current };
       const key = keyOf(relativeToDocs(file.path, docsRoot));
-      styleTarget = { kind: "document", path: key, label: key.split("/").pop() ?? key };
+      if (!worktree) styleTarget = { kind: "document", path: key, label: key.split("/").pop() ?? key };
       if (!entry && nearest) {
         // Вкладка, шапка, карточка, рендер и редактор — один набор групп; цвет документа задаётся только в дереве.
         const where = nearest.dataset.menuPlace as DocumentPlace | undefined;
@@ -153,7 +156,7 @@
         }
         documentTarget = { project: app.current, docsRoot, path: file.path, line: file.line, place: documentPlace, panelId, element: nearest };
         found.splice(0, found.length, ...documentMenu({
-          path: file.path, place: documentPlace, state: app.project?.state ?? "starting", workerDown: !!app.workerDown,
+          path: file.path, place: documentPlace, worktree, state: app.project?.state ?? "starting", workerDown: !!app.workerDown,
           mac: /Mac/.test(navigator.platform), inTree: !!findDocumentNode(app.tree, file.path),
           tab: panelId ? tabHost()?.state(panelId) : undefined,
           copySelection: found.some(entryItem => entryItem.action === "copy"), text,
@@ -174,7 +177,7 @@
           const wiki = nearest.dataset.wikiLink !== undefined, known = nearest.dataset.linkTarget || undefined;
           const resolved = resolveLink(source, raw, wiki, known);
           linkTarget = { project: current, docsRoot, source, raw, wiki, known, text: (nearest.dataset.linkText ?? nearest.textContent ?? '').trim() };
-          built = linkMenu({ resolved: !!resolved.target, canCreate: !!resolved.create, workerDown: !!app.workerDown, copySelection, mac });
+          built = linkMenu({ resolved: !!resolved.target, canCreate: !!resolved.create, workerDown: !!app.workerDown, copySelection, mac, worktree });
         }
       } else if (kind === 'heading') {
         rowTarget = { project: current, element: nearest };
@@ -265,6 +268,8 @@
     const directory = folder;
     const projectPath = project;
     const selectedTopic = topic;
+    // Строка переключателя исчезает вместе с меню проектов: диалогу нужна кнопка проекта.
+    if (projectPath) returnFocus = returnFocus?.closest(".projwrap")?.querySelector<HTMLElement>("button.proj") ?? returnFocus;
     close(true);
     try {
       if (selectedTopic) {

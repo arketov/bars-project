@@ -57,6 +57,9 @@ export function sourceName(fingerprint: string | null | undefined): string {
     case "builtin": return "встроенная";
     case "remote": return "удалённый провайдер";
     case "local-openai": return "локальный адрес";
+    case "ollama": return "Ollama";
+    case "lmstudio": return "LM Studio";
+    case "tei": return "TEI";
     default: return "—";
   }
 }

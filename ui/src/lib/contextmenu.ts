@@ -57,6 +57,16 @@ export function folderItems(state: string, missing = false): MenuItem[] {
   ];
 }
 
+/**
+ * Цель из вида worktree. Пути у неё те же, что в основном checkout, а команды файла и папки работают с ним.
+ * Строки дерева несут `data-wt`, вкладка — `data-worktree`; документ и карточку выдачи отличает только плашка.
+ */
+export function inWorktree(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return !!target.closest("[data-wt], [data-worktree]")
+    || !!target.closest("section.document, article.doc")?.querySelector('[data-testid="worktree-tag"], [data-testid="worktree-plate"]');
+}
+
 /** Ближайшая строка файла либо карточка результата. */
 export function documentAt(target: EventTarget | null): { path: string; line: number } | null {
   const element = target instanceof Element ? target.closest<HTMLElement>("[data-document-path]") : null;

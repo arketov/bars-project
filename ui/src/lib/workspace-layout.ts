@@ -192,7 +192,9 @@ export function encodeLayout(api: DockviewApi, sidebar: SidebarSize, zones: Zone
   // ID живого вида сохраняется при переносе буфера; на диск пишутся ID текущих путей.
   const ids = new Map(Object.entries(layout.panels).map(([id, panel]) => {
     const params = panel.params as PanelParams;
-    return [id, params?.kind === "document" && params.hit ? documentId(params.hit.path) : id];
+    if (params?.kind !== "document" || !params.hit) return [id, id];
+    const wt = splitView(params.project ?? "").wt;
+    return [id, wt ? `${documentId(params.hit.path)}:wt:${wt}` : documentId(params.hit.path)];
   }));
   layout.panels = Object.fromEntries(Object.entries(layout.panels).map(([id, panel]) => {
     const next = ids.get(id)!; return [next, { ...panel, id: next }];
@@ -233,5 +235,12 @@ export function decodeLayout(text: string, project: string | null): StoredLayout
   const zones: ZoneState = value.version === 2 ? inferredZones(value.layout) : value.zones;
   if (!zones || !zones.roles || Array.isArray(zones.roles) || !zones.last || Array.isArray(zones.last) || Object.values(zones.roles).some(role => role !== "center" && role !== "right")) throw new Error("Неверные роли групп");
   zones.rightWidth = zones.rightWidth === undefined ? undefined : size(zones.rightWidth, 0) || undefined;
+  // Прежние раскладки давали копии worktree id основного документа: повтор в группах открыл бы две одинаковые вкладки.
+  const placed = new Set<string>();
+  const unique = (node: GridNode): void => {
+    if (node.type === "branch") node.data.forEach(unique);
+    else node.data.views = node.data.views.filter(id => !placed.has(id) && !!placed.add(id));
+  };
+  unique(value.layout.grid.root);
   return { layout: value.layout, zones, sidebar: { width: size(value.sidebar?.width, defaultSidebar.width), graph: size(value.sidebar?.graph, defaultSidebar.graph) } };
 }

@@ -63,3 +63,13 @@ it("cancel registers nothing; confirm writes the choice before registering", asy
   expect(order.slice(0, 2)).toEqual(["prepare", "register"]);
   expect(app.rootChoice).toBeNull();
 });
+
+it("после «Отмены» фокус возвращается на открывшую кнопку", async () => {
+  const outside = document.createElement("button"); document.body.append(outside); outside.focus();
+  app.rootChoice = { path: "C:/заметки", suggested: "all", hasDocs: false, moved: null, inside: null, nested: [] };
+  const host = show();
+  [...host.querySelectorAll("button")].find(button => button.textContent === "Отмена")!.click();
+  // App.svelte убирает диалог через {#if}: здесь то же делает unmount.
+  await unmount(mounted.pop()!); await Promise.resolve();
+  expect(document.activeElement).toBe(outside);
+});

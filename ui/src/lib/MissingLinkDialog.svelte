@@ -7,6 +7,7 @@
 <dialog bind:this={dialog} aria-label="Создать документ по ссылке" oncancel={(e) => { e.preventDefault(); if (!followLink.busy) followLink.pending = null; }}>
   <h2>Документа пока нет</h2>
   <p>{followLink.pending?.path}</p>
+  {#if followLink.pending?.wt}<p>Документ появится в worktree «{followLink.pending.wt}».</p>{/if}
   <p>Создать документ по этому пути? Папка должна существовать.</p>
   {#if followLink.error}<p role="alert">{followLink.error}</p>{/if}
   <footer><button disabled={followLink.busy} onclick={() => followLink.pending = null}>Отмена</button><button class="btn" disabled={followLink.busy} onclick={() => void followLink.create()}>Создать документ</button></footer>

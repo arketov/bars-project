@@ -10,6 +10,7 @@ import {
   plural,
   remainingSeconds,
   singleLine,
+  sourceName,
   stateDot,
   problemStatus,
 } from "./format";
@@ -20,6 +21,11 @@ describe("format", () => {
     expect(problemStatus(problem)).toBe("Индекс обновлён с ошибками в документах");
     expect(problemStatus({...problem, last_error:"failed"})).toBe("Проверка индекса остановлена");
     expect(problemStatus({...problem, rebuild_not_applied:true})).toBe("Полная переиндексация не применена");
+  });
+  it("источники моделей Ollama, LM Studio и TEI названы", () => {
+    expect(sourceName("ollama:bge-m3")).toBe("Ollama");
+    expect(sourceName("lmstudio:bge-m3")).toBe("LM Studio");
+    expect(sourceName("tei:bge-m3")).toBe("TEI");
   });
   it("имена для людей", () => {
     expect(humanName("hybrid-search.md")).toBe("Hybrid search");

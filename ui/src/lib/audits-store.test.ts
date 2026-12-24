@@ -154,6 +154,18 @@ it("игнор и возврат вызывают API и перечитываю�
   expect(invoke).toHaveBeenCalledWith("audit_ignore", expect.objectContaining({ ignored: false }));
 });
 
+it("пустой обычный список считает скрытые игнором, а пустой результат оставляет нуль", async () => {
+  invoke.mockImplementation(async (_method, params) => {
+    const all = params?.kind === "duplicates" && params.include_ignored ? [{ ...finding(1), ignored: true }, { ...finding(2), ignored: true }] : [];
+    return { run_id: 7, items: all, total: all.length };
+  });
+  await store.loadFindings("duplicates", true);
+  expect(store.findings.duplicates).toMatchObject({ items: [], total: 0, hidden: 2 });
+  expect(invoke).toHaveBeenLastCalledWith("audit_findings", expect.objectContaining({ include_ignored: true, include_gone: true, group: "main" }));
+  await store.loadFindings("broken_links", true);
+  expect(store.findings.broken_links).toMatchObject({ total: 0, hidden: 0 });
+});
+
 it("центр уведомлений получает прирост один раз", async () => {
   const notice = vi.fn();
   store = new AuditsStore(flash, notice); store.bind(P);

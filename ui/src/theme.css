@@ -18,13 +18,13 @@
 /* Цвета оценки и состояний — общие для всех палитр */
 :root, [data-mode="light"] {
   --good: #2b8a3e; --good-soft: #e6f4ea; --mid: #b7791f; --mid-soft: #fbf1dc;
-  --low: #7a7f86; --low-soft: #eceef0; --bad: #c92a2a; --bad-soft: #fdeaea;
+  --low: #7a7f86; --low-soft: #eceef0; --bad: #c92a2a; --bad-soft: #fdeaea; --on-bad: #ffffff;
   --good-text: #23773a; --mid-text: #8a5a12; --low-text: #62676e;
   --shadow: 0 1px 2px rgba(20,28,36,.05), 0 4px 16px rgba(20,28,36,.05);
 }
 [data-mode="dark"] {
   --good: #4cc864; --good-soft: #18291d; --mid: #e8b130; --mid-soft: #2f2716;
-  --low: #8e959c; --low-soft: #24282b; --bad: #ff6b6b; --bad-soft: #33201f;
+  --low: #8e959c; --low-soft: #24282b; --bad: #ff6b6b; --bad-soft: #33201f; --on-bad: #2a0808;
   --good-text: #4cc864; --mid-text: #e8b130; --low-text: #8e959c;
   --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
 }

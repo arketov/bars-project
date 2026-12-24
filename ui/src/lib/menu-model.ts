@@ -98,6 +98,8 @@ export interface DocumentMenuTarget {
   tab?: { others: number; right: number; canMove: boolean };
   /** Выделен текст вне редактора: в меню карточки и рендера появляется «Копировать». */
   copySelection?: boolean;
+  /** Документ вида worktree: команды файла работали бы с одноимённым файлом основного checkout. */
+  worktree?: boolean;
   /** Редактор: причина недоступности каждой команды правки; нет записи — команда доступна. */
   text?: Partial<Record<TextCommand, string>>;
 }
@@ -137,6 +139,8 @@ export function documentMenu(target: DocumentMenuTarget, hint: (id: string) => s
     for (const command of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'] as const) {
       out.push(item(command, textLabels[command], { reason: target.text?.[command], shortcut: textShortcut(command, target.mac) }));
     }
+    // Подменю «Документ ▸» несёт команды файла: у копии worktree от него остаются команды вкладки.
+    if (target.worktree) return groupMenu(target.tab ? [...out, ...tabItems(target.tab, hint)] : out);
     out.push(item('documentSub', 'Документ', { shortcut: '' }));
     out.at(-1)!.children = documentMenu({ ...target, place: 'tab' }, hint, true);
     return groupMenu(out);
@@ -145,6 +149,7 @@ export function documentMenu(target: DocumentMenuTarget, hint: (id: string) => s
     out.push(item('copy', 'Копировать', { shortcut: textShortcut('copy', target.mac) }));
   }
   if (target.tab && target.place !== 'card') out.push(...tabItems(target.tab, hint));
+  if (target.worktree) return groupMenu(out);
   if (target.place === 'card') out.push(item('open', 'Открыть'));
   out.push(item('newWindow', 'Открыть в новом окне', { shortcut: hint('document.newWindow') }));
   // Одна глубина подменю: внутри «Документ ▸» редакторы раскрывает меню при открытии подменю.
@@ -176,15 +181,18 @@ export interface LinkMenuTarget {
   workerDown?: boolean;
   copySelection?: boolean;
   mac?: boolean;
+  /** Ссылка в документе worktree: открытие и создание цели ушли бы в основной checkout. */
+  worktree?: boolean;
 }
 /** Меню ссылки в тексте и исходящей строки панели «Ссылки»: цель есть — открыть и скопировать, битая — создать и скопировать. */
 export function linkMenu(target: LinkMenuTarget): ModelItem[] {
   const out: ModelItem[] = [];
   const busy = target.workerDown ? 'Нет связи с воркером. Дождитесь подключения.' : undefined;
   if (target.copySelection) out.push(item('copy', 'Копировать', { shortcut: textShortcut('copy', target.mac) }));
-  if (target.resolved) {
-    out.push(item('open', 'Открыть цель'), item('newWindow', 'Открыть в новом окне', { reason: busy }));
-  } else out.push(item('createTarget', 'Создать документ', { reason: busy || (target.canCreate ? undefined : 'Недопустимый путь ссылки') }));
+  if (!target.worktree) {
+    if (target.resolved) out.push(item('open', 'Открыть цель'), item('newWindow', 'Открыть в новом окне', { reason: busy }));
+    else out.push(item('createTarget', 'Создать документ', { reason: busy || (target.canCreate ? undefined : 'Недопустимый путь ссылки') }));
+  }
   out.push(item('copyLink', 'Скопировать ссылку'));
   return groupMenu(out);
 }

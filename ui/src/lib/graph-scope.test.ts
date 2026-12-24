@@ -21,6 +21,9 @@ beforeEach(() => {
   app.docsRoot = "docs";
   app.tree = buildTree(documents, "docs");
   app.selected = new Set(["adr"]);
+  app.selectionView = null;
+  app.selectionHint = null;
+  app.worktrees = [];
   app.query = "очередь";
   app.results = output;
   app.displayed = displayed(["adr"]);
@@ -64,6 +67,25 @@ it("вторая замена не перезаписывает исходную
   expect(graphScope.active?.documents).toBe(2);
   graphScope.restore();
   expect([...app.selected]).toEqual(["adr"]);
+});
+
+it("выбор в worktree: область из графа относится к основному checkout, возврат ведёт обратно в worktree", () => {
+  app.worktrees = [{ name: "feature-x" }] as unknown as typeof app.worktrees;
+  app.selectionView = "feature-x";
+  graphScope.apply(["docs/adr/a.md"]);
+  expect(app.selectionView).toBeNull();
+  graphScope.apply(["docs/adr/b.md"]);
+  graphScope.restore();
+  expect([app.selectionView, [...app.selected]]).toEqual(["feature-x", ["adr"]]);
+});
+
+it("worktree исчез, пока действовала область из графа: его выбор не возвращается", () => {
+  app.worktrees = [{ name: "feature-x" }] as unknown as typeof app.worktrees;
+  app.selectionView = "feature-x";
+  graphScope.apply(["docs/adr/a.md"]);
+  app.worktrees = [];
+  graphScope.restore();
+  expect([app.selectionView, app.selected.size]).toEqual([null, 0]);
 });
 
 it("удалённые и внешние документы исключаются с причиной; если пригодных нет, область не меняется", () => {

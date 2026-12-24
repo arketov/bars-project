@@ -7,8 +7,12 @@ import { app } from "./app.svelte";
 import { call } from "./api";
 import { keybindings } from "./keybindings.svelte";
 import { tabHost } from "./workspace-tabs";
+import { documentAction } from "./api";
+import { editors } from "./editors.svelte";
+import { unsavedPrompt } from "./unsaved.svelte";
+import { viewKey } from "./view-key";
 
-vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), call: vi.fn() }));
+vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), call: vi.fn(), documentAction: vi.fn(async () => ""), copyText: vi.fn() }));
 const project = { path: "C:/А", name: "А", docs_root: "docs", state: "ready" as const, modules: [{ name: "manual", documents: 1 }] };
 const hit = (path: string) => ({ path, title: path, first_line: 3, last_line: 4 });
 const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); flushSync(); };
@@ -30,6 +34,8 @@ beforeEach(async () => {
   for (const path of ["docs/a.md", "docs/b.md", "docs/c.md"]) { app.viewer = { hit: hit(path), title: path, text: "# " + path, missing: false }; flushSync(); await settle(); }
 });
 afterEach(async () => {
+  unsavedPrompt.pending?.resolve("cancel");
+  for (const key of [project.path, viewKey(project.path, "quorum")]) { const buffer = editors.get(key, "docs/a.md"); if (buffer) editors.discard(buffer); }
   for (const component of components.splice(0)) await unmount(component);
   app.viewer = null; app.current = null; app.projects = []; document.body.innerHTML = "";
 });
@@ -80,4 +86,71 @@ it("меню шапки неактивного документа закрыва
   expect(items().map(name).slice(0, 4)).toEqual(["Закрыть", "Закрыть другие", "Закрыть справа", "Переместить вкладку…"]);
   items().find(item => name(item) === "Закрыть")!.click(); await settle(); await settle();
   expect(documents()).toEqual(["docs/b.md", "docs/c.md"]);
+});
+
+/** Открывает копию `docs/a.md` из worktree рядом с документом основного checkout. */
+async function openCopy() {
+  app.viewer = { hit: { ...hit("docs/a.md"), wt: "quorum" }, title: "docs/a.md", text: "# копия", missing: false }; flushSync(); await settle();
+  const tab = document.querySelector<HTMLElement>('[role="tab"] [data-worktree="quorum"]')!;
+  const section = document.querySelector<HTMLElement>('[data-testid="worktree-tag"]')!.closest<HTMLElement>("section.document")!;
+  return { tab, section };
+}
+async function rightClick(element: Element) {
+  element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 })); await settle();
+}
+function conflict(key: string) {
+  const buffer = editors.get(key, "docs/a.md")!;
+  buffer.edit("# правка"); buffer.status = "conflict"; flushSync();
+  return buffer;
+}
+const closeByMenu = async (element: Element) => {
+  await rightClick(element);
+  items().find(item => name(item) === "Закрыть")!.click(); await settle(); await settle();
+};
+
+it("закрытие вкладки worktree не спрашивает про правки документа основного checkout", async () => {
+  const { tab } = await openCopy();
+  const main = conflict(project.path);
+  const get = vi.spyOn(editors, "get");
+  await closeByMenu(tab);
+  expect(get).toHaveBeenCalledWith(viewKey(project.path, "quorum"), "docs/a.md");
+  get.mockRestore();
+  expect(unsavedPrompt.pending).toBeNull();
+  expect(editors.get(project.path, "docs/a.md")).toBe(main);
+  expect(main.dirty).toBe(true);
+  expect(document.querySelector('[data-worktree="quorum"]')).toBeNull();
+  expect(documents()).toEqual(["docs/a.md", "docs/b.md", "docs/c.md"]);
+});
+
+it("правки копии worktree при закрытии её вкладки спрашиваются", async () => {
+  const { tab } = await openCopy();
+  const copy = conflict(viewKey(project.path, "quorum"));
+  await closeByMenu(tab);
+  expect(unsavedPrompt.pending?.items).toEqual([copy]);
+});
+
+it("вкладка, шапка и редактор копии worktree не дают команд файла", async () => {
+  const { tab, section } = await openCopy();
+  await rightClick(tab);
+  expect(items().map(name)).toEqual(["Закрыть", "Закрыть другие", "Закрыть справа", "Переместить вкладку…"]);
+  await rightClick(section.querySelector("header")!);
+  expect(items()).toHaveLength(0);
+  await rightClick(section.querySelector(".body")!);
+  const labels = items().map(name);
+  expect(labels).toContain("Вставить");
+  for (const text of ["Документ", "Удалить…", "Переименовать…", "Открыть в …"]) expect(labels).not.toContain(text);
+});
+
+it("клавиша команды файла в копии worktree не действует на документ основного checkout", async () => {
+  const { section } = await openCopy();
+  vi.mocked(documentAction).mockClear();
+  keybindings.active = { "target.copyPath": { code: "F9", modifiers: [] } };
+  const press = async (element: HTMLElement) => {
+    element.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F9", code: "F9", bubbles: true, cancelable: true })); await settle();
+  };
+  await press(section);
+  expect(documentAction).not.toHaveBeenCalled();
+  await press([...document.querySelectorAll<HTMLElement>('section.document[data-document-path="docs/a.md"]')].find(item => item !== section)!);
+  expect(documentAction).toHaveBeenCalledWith(project.path, "docs/a.md", "path");
 });

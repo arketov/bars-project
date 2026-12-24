@@ -13,7 +13,7 @@ import { AuditsStore } from "./audits.svelte";
 import { NewTopicsStore } from "./new-topics.svelte";
 import { newRequestId } from "./new-topics";
 import { NotificationCenter, type Notice } from "./notifications";
-import { buildTree, searchScope, toggle, type SearchScope, type TreeNode } from "./tree";
+import { buildTree, findDocumentNode, searchScope, toggle, type SearchScope, type TreeNode } from "./tree";
 import {
   BarsError,
   type ActivityOutput,
@@ -692,10 +692,12 @@ class App {
 
   openSearchUnsaved(path: string, wt?: string): void {
     const buffer = this.current ? editors.get(viewKey(this.current, wt), path) : undefined;
-    const hit = { path, title: path, first_line: 0, last_line: 0, ...(wt ? { wt } : {}) };
+    // Название вкладки берётся из viewer: путь вместо названия переименовал бы уже открытую вкладку.
+    const title = findDocumentNode(wt ? this.wtTrees[wt] ?? [] : this.tree, path)?.title ?? path;
+    const hit = { path, title, first_line: 0, last_line: 0, ...(wt ? { wt } : {}) };
     if (!buffer) { void this.openDocument(hit); return; }
     this.view = "main";
-    this.viewer = { hit, title: path, text: buffer.text, missing: false };
+    this.viewer = { hit, title, text: buffer.text, missing: false };
     this.activeDocument = wt ? null : path;
   }
 

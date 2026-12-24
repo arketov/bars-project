@@ -6,6 +6,9 @@ import { findDocumentNode } from "./tree";
 
 interface SavedSearch {
   selected: ReadonlySet<string>;
+  /** Вид, в котором стояли галочки: имя worktree или `null` — основной checkout. */
+  view: string | null;
+  hint: string | null;
   query: string;
   results: typeof app.results;
   displayed: typeof app.displayed;
@@ -51,6 +54,9 @@ class GraphScope {
     if (!nodes.size) return { ok: false, reason: "В подграфе нет документов, которые можно искать: они удалены или находятся вне проекта." };
     const keep = this.active?.previous ?? this.snapshot();
     const expected: ReadonlySet<string> = nodes;
+    // Граф знает только основной checkout: без смены вида поиск пошёл бы по worktree с путями основной копии.
+    app.selectionView = null;
+    app.selectionHint = null;
     app.selected = expected;
     this.state = { project, expected, documents: nodes.size, skipped, previous: keep };
     app.view = "main";
@@ -64,7 +70,13 @@ class GraphScope {
     this.state = null;
     if (!s) return;
     const p = s.previous;
-    app.selected = p.selected;
+    // Worktree мог исчезнуть, пока действовала область из графа: его выбор вернуть некуда.
+    if (p.view !== null && !app.worktrees.some((item) => item.name === p.view)) app.clearSelection();
+    else {
+      app.selectionView = p.view;
+      app.selectionHint = p.hint;
+      app.selected = p.selected;
+    }
     app.query = p.query;
     app.results = p.results;
     app.displayed = p.displayed;
@@ -77,6 +89,8 @@ class GraphScope {
   private snapshot(): SavedSearch {
     return {
       selected: app.selected,
+      view: app.selectionView,
+      hint: app.selectionHint,
       query: app.query,
       results: app.results,
       displayed: app.displayed,

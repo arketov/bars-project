@@ -6,9 +6,12 @@ import { canStyleFolder, keyOf } from './appearance';
 import { treeMenu } from './menu-model';
 import { commandAdapter } from './command-adapters';
 
-export function treeCommandAdapter(element: HTMLElement, path: string) {
+/** `path: null` — строка вида worktree: команды дерева работают только с основным checkout. */
+export function treeCommandAdapter(element: HTMLElement, path: string | null) {
+  if (path === null) return;
   const target: TreeCommandTarget = { element, path, project: app.current!, docsRoot: app.docsRoot };
-  const node = findNode(app.tree, path)!;
+  const node = findNode(app.tree, path);
+  if (!node) return;
   const actions = treeMenu({ kind: node.kind, path, state: 'ready', canStyle: true }).map(item => [item.id, {
     reason: () => treeCommandReason(item.id, target), run: () => executeTreeCommand(item.id, target),
     identity: () => `${app.current}:${app.docsRoot}:${path}`,

@@ -122,3 +122,14 @@ it("стрелки, Home/End, Enter и пробел; Esc возвращает ф
   expect(menu()).toBeNull();
   expect(document.activeElement).toBe(document.querySelector("button.proj"));
 });
+
+it("Tab и Shift+Tab из фильтра закрывают меню, не отменяя переход", async () => {
+  for (const shiftKey of [false, true]) {
+    await openMenu();
+    const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+    field().dispatchEvent(event); await settle();
+    expect(menu()).toBeNull();
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(document.querySelector("button.proj"));
+  }
+});
