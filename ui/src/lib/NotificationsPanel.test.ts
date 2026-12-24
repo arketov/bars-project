@@ -92,3 +92,12 @@ it("прочитанная строка не наблюдается: отмет�
   app.notifications = app.notifications.map(n => ({ ...n })); flushSync();
   expect(observers).toBe(before);
 });
+
+it("вариант модели подписан по-русски, у внешнего источника без ускорителя", async () => {
+  const operation = { id: 1, state: "success", source: "explicit", started_at: "2026-10-18T10:00:00Z" };
+  app.notifications = ["builtin · Auto", "builtin · cpu", "local-openai · Cpu"].map((variant, id) => ({ id: String(id), title: "Подготовка", text: "Готово", active: false, bad: false, unread: false, percent: null, operation: { ...operation, model: "m", variant } as never }));
+  const target = document.createElement("div"); document.body.append(target);
+  components.push(mount(Notifications, { target })); flushSync();
+  target.querySelector("button")!.click(); await tick(); flushSync();
+  expect([...target.querySelectorAll(".variant")].map(node => node.textContent!.trim())).toEqual(["· встроенная · GPU, если доступен", "· встроенная · только CPU", "· локальный адрес"]);
+});

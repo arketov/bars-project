@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import { EditorView } from "@codemirror/view";
 import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
+import { findNext, openSearchPanel, SearchQuery, setSearchQuery } from "@codemirror/search";
 import Editor from "./Editor.svelte";
 import { EditorBuffer } from "./editors.svelte";
 import { documentRead, documentRevision, documentWrite, type DocumentRead } from "./api";
@@ -124,4 +125,21 @@ it("автосохранение и эхо своих правок сохран�
   expect(undo(first)).toBe(false);
   expect(undo(second)).toBe(true); flushSync();
   expect(buffer.text).toBe("начало!");
+});
+
+it("панель поиска показывает число совпадений, номер выбранного и «Не найдено»", async () => {
+  buffer = new EditorBuffer("C:/project", "docs/a.md", "кот и кот");
+  const view = panel();
+  openSearchPanel(view);
+  const find = async (search: string) => {
+    view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search })) });
+    await Promise.resolve();
+    return view.dom.querySelector(".cm-search-status")!.textContent;
+  };
+  expect(await find("кот")).toBe("Найдено: 2");
+  findNext(view); await Promise.resolve();
+  expect(view.dom.querySelector(".cm-search-status")!.textContent).toBe("1 из 2");
+  expect(await find("zzzz")).toBe("Не найдено");
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "а".repeat(1500) } });
+  expect(await find("а")).toBe("Найдено: 999+");
 });

@@ -292,7 +292,7 @@
         {/if}
       </div>{/if}
     </footer>
-    {#if outline}<nav class="outline" aria-label="Структура документа"><button class="close" aria-label="Скрыть структуру" onclick={() => showOutline(false)}>×</button>{#each headings as h (`${h.line}:${h.label}`)}<button data-menu-kind="heading" use:commandAdapter={headingCommands(h)} onclick={() => goToHeading(h.line)}>{h.label}</button>{/each}</nav>
+    {#if outline}<nav class="outline" aria-label="Структура документа"><button class="close" aria-label="Скрыть структуру" onclick={() => showOutline(false)}>×</button>{#each headings as h (`${h.line}:${h.label}`)}<button style:padding-left={`${4 + (h.level - 1) * 8}px`} data-menu-kind="heading" use:commandAdapter={headingCommands(h)} onclick={() => goToHeading(h.line)}>{h.label}</button>{:else}{#if buffer?.status !== "loading"}<p>В документе нет заголовков</p>{/if}{/each}</nav>
     {:else}<button class="outline-open" title="Показать структуру" onclick={() => showOutline(true)}>☷</button>{/if}
   {/if}
 </section>
@@ -330,7 +330,7 @@
   .bl-broken .bl-title { text-decoration: line-through; }
   .bl-note { margin: 2px; font-size: var(--fs-sm); color: var(--muted); }
   .outline { position: absolute; right: 10px; top: 62px; width: 150px; max-height: 36%; overflow: auto; padding: 5px; border: 1px solid var(--line); border-radius: var(--r-sm); background: color-mix(in srgb, var(--panel) 90%, transparent); box-shadow: var(--shadow); }
-  .outline button { display: block; width: 100%; text-align: left; font-size: var(--fs-xs); padding: 2px 4px; } .outline .close { width: auto; margin-left: auto; } .outline-open { position: absolute; right: 10px; top: 62px; background: var(--panel-2); }
+  .outline button { display: block; width: 100%; text-align: left; font-size: var(--fs-xs); padding: 2px 4px; } .outline .close { width: auto; margin-left: auto; } .outline p { margin: 0; padding: 2px 4px; font-size: var(--fs-xs); color: var(--muted); } .outline-open { position: absolute; right: 10px; top: 62px; background: var(--panel-2); }
   .wt-tag { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 18px; vertical-align: middle; }
   .wt-note { margin: 6px 8px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: var(--r-md); color: var(--muted); font-size: var(--fs-sm); }
 </style>

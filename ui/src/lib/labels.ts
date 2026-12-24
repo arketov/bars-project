@@ -119,13 +119,18 @@ export function explanation(group: "limit" | "fallback", value: string): Label {
 export const limitText = (reasons: readonly string[]): string =>
   [...new Set(reasons.map(reason => explanation("limit", reason).text))].join("; ") || "причина ограничения не определена";
 
+/** Пояснение с русским текстом показывается; строка без кириллицы — чистая диагностика. */
+export const hasRussian = (value: string): boolean => /[А-Яа-яЁё]/u.test(value);
+
 /** Только служебные пояснения графа; названия, цитаты и текст документов сюда не передаются. */
 export function graphNote(value: string): Label {
-  const readable = !/[A-Za-z_=]/u.test(value);
+  const readable = hasRussian(value);
   const terms: Readonly<Record<string, string>> = {
     "Чанков": "Разделов", "чанков": "разделов", "чанки": "разделы", "чанка": "раздела", "чанк": "раздел",
+    "embed-модель": "модель поиска", "по timeout_ms": "по времени ожидания",
   };
-  let text = readable ? value : "Подробности состояния графа доступны в подсказке";
+  // Хвост после этой фразы — английская ошибка движка; она остаётся в подсказке.
+  let text = readable ? value.replace(/(использован текстовый отбор):.*$/su, "$1") : "Подробности состояния графа доступны в подсказке";
   if (readable) for (const [term, word] of Object.entries(terms)) text = text.replaceAll(term, word);
   return { text, hint: value };
 }

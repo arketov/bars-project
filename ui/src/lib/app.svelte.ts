@@ -99,6 +99,8 @@ class App {
     } else this.currentView = next;
   }
   navigationVersion = $state(0);
+  /** Последний уход с настроек — закрытие (`closeSettings`), а не переход к поиску. */
+  keepPanel = false;
   topicsVersion = $state(0);
   indexingOpen = $state(false);
   settingsTab = $state("models");
@@ -1031,7 +1033,10 @@ class App {
   async removeProject(path: string): Promise<void> {
     try {
       if (editors.unsaved.some(b => b.project === path) && !await confirmProjectLeave(path)) return;
+      // Имя берём до перечитывания реестра: после него проекта в списке уже нет.
+      const name = this.projects.find(p => p.path === path)?.name ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
       await call("unregister", { cwd: path, project: path });
+      this.flash(`Проект «${name}» убран из bars. Его файлы bars не удалял — проект можно добавить снова.`);
       await this.loadProjects();
     } catch (error) {
       this.flash(error instanceof Error ? error.message : String(error), true);
@@ -1165,6 +1170,7 @@ class App {
     const relative = normalized === base ? "." : normalized.slice(base.length + 1);
     try {
       await call("set_docs_root", { project: project.path, docs_root: relative });
+      this.flash(`${relative === "." ? "Папка документации изменена: теперь это вся папка проекта." : `Папка документации изменена на «${relative}».`} Идёт проверка документов.`);
       await this.refresh(true);
     } catch (error) {
       this.flash(error instanceof Error ? error.message : String(error), true);
@@ -1209,7 +1215,15 @@ class App {
   }
 
   openSearch(): void {
+    this.keepPanel = false;
     this.navigationVersion++;
+    this.view = "main";
+  }
+
+  /** Настройки закрываются туда, откуда их открыли: рабочая область оставляет прежнюю вкладку, а не переходит на поиск. */
+  closeSettings(): void {
+    if (this.view !== "settings") return;
+    this.keepPanel = true;
     this.view = "main";
   }
 

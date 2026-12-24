@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { app } from "./lib/app.svelte";
   import { documentWindowTarget, inTauri } from "./lib/api";
   import ContextMenu from "./lib/ContextMenu.svelte";
@@ -11,6 +11,7 @@
   import MissingLinkDialog from "./lib/MissingLinkDialog.svelte";
   import { followLink } from "./lib/follow-link.svelte";
   import { entries } from "./lib/entries.svelte";
+  import { keybindings } from "./lib/keybindings.svelte";
   import { theme } from "./lib/theme.svelte";
   import SettingsPage from "./lib/SettingsPage.svelte";
   import DocumentWindow from "./lib/DocumentWindow.svelte";
@@ -77,17 +78,46 @@
   });
   onDestroy(() => app.stop());
 
+  // Настройки — верхний слой: фокус уходит на активный раздел, а после закрытия возвращается туда, откуда открыли.
+  let settingsScreen = $state<HTMLDivElement>();
+  let settingsSource: HTMLElement | null = null;
+  let settingsShown = false;
+  $effect.pre(() => {
+    const shown = app.view === "settings";
+    if (shown === settingsShown) return;
+    settingsShown = shown;
+    if (shown) {
+      // До обновления DOM: `inert` на рабочей области снимает фокус с кнопки, открывшей настройки.
+      settingsSource = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      void tick().then(() => settingsScreen?.querySelector<HTMLElement>(".nav button.on")?.focus());
+    } else {
+      const source = settingsSource;
+      settingsSource = null;
+      void tick().then(() => { if (!document.activeElement || document.activeElement === document.body) source?.focus(); });
+    }
+  });
+
+  /** Escape закрывает настройки, только если клавишу не занял слой выше: диалог, меню, уведомления, запись, поле ввода. */
+  function settingsEscape(event: KeyboardEvent) {
+    if (app.view !== "settings" || event.key !== "Escape" || event.defaultPrevented || event.repeat || event.isComposing) return;
+    if (keybindings.recording || document.querySelector('dialog[open], [role="menu"], #notifications-panel')) return;
+    if (event.target instanceof Element && event.target.closest('input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]')) return;
+    // Экраны настроек слушают `window` после этого обработчика: ждём, не заберёт ли клавишу кто-то из них.
+    setTimeout(() => { if (!event.defaultPrevented) app.closeSettings(); });
+  }
 </script>
+
+<svelte:window onkeydown={settingsEscape} />
 
 {#if target === undefined}
   <!-- Окно узнаёт, главное оно или документа: до ответа ничего не рисуется, иначе главное окно мигнёт раскладкой. -->
 {:else if target}
   <DocumentWindow project={target.project} path={target.path} />
 {:else}
-<Workspace />
+<div class="under-settings" inert={app.view === "settings"}><Workspace /></div>
 
 {#if app.view === "settings"}
-  <div class="settings-screen"><SettingsPage /></div>
+  <div class="settings-screen" bind:this={settingsScreen}><SettingsPage /></div>
 {/if}
 
 {#if app.consentOpen}<ConsentDialog />{/if}
@@ -108,6 +138,7 @@
 </div>
 
 <style>
+  .under-settings { display: contents; }
   /* Настройки — отдельный экран поверх рабочей области, как раньше; раскладка под ним не трогается. */
   .settings-screen { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow: auto; }
   .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: var(--r-lg); font-size: var(--fs-base); box-shadow: 0 10px 30px rgba(0,0,0,.25); z-index: 80; max-width: 80vw; transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }

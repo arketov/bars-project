@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import { app } from "./app.svelte";
-import { call, documentRead, documentWrite } from "./api";
+import { call, documentRead, documentWrite, pickFolder } from "./api";
 import { editors, type EditorBuffer } from "./editors.svelte";
 import { unsavedPrompt } from "./unsaved.svelte";
 import UnsavedDialog from "./UnsavedDialog.svelte";
@@ -92,4 +92,18 @@ it("после явного отказа от записи отцепление 
   unsavedPrompt.pending!.resolve("discard"); await switching;
   vi.mocked(documentWrite).mockClear(); editors.detach(a);
   expect(documentWrite).not.toHaveBeenCalled();
+});
+
+it("убранный из bars проект и новая папка документации подтверждаются сообщением", async () => {
+  const flash = vi.spyOn(app, "flash").mockImplementation(() => {});
+  vi.spyOn(app, "loadProjects").mockResolvedValue();
+  vi.spyOn(app, "refresh").mockResolvedValue();
+  await app.removeProject("C:/b");
+  expect(flash).toHaveBeenLastCalledWith("Проект «C:/b» убран из bars. Его файлы bars не удалял — проект можно добавить снова.");
+  vi.mocked(pickFolder).mockResolvedValueOnce("C:/a/notes");
+  await app.chooseDocsRoot(project("C:/a"));
+  expect(flash).toHaveBeenLastCalledWith("Папка документации изменена на «notes». Идёт проверка документов.");
+  vi.mocked(pickFolder).mockResolvedValueOnce("C:/a");
+  await app.chooseDocsRoot(project("C:/a"));
+  expect(flash).toHaveBeenLastCalledWith("Папка документации изменена: теперь это вся папка проекта. Идёт проверка документов.");
 });

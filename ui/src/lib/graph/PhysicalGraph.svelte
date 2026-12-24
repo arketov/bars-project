@@ -4,7 +4,8 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import GraphSearchBundle from "../GraphSearchBundle.svelte";
   import Icon from "../Icon.svelte";
-  import { label as uiLabel, explanation, limitText, graphNote } from "../labels";
+  import { label as uiLabel, explanation, limitText, graphNote, hasRussian } from "../labels";
+  import { documents, plural } from "../format";
   import { app } from "../app.svelte";
   import { appearance } from "../appearance.svelte";
   import { documentColor, keyOf } from "../appearance";
@@ -98,10 +99,14 @@
   let listFilter = $state("");
   let isolatesOnly = $state(false);
   let findText = $state("");
+  /** Текст, по которому уже нажат Enter, и номер выбранного совпадения: следующий Enter берёт следующее. */
+  let findKey = $state("");
+  let findAt = $state(0);
   let legendOpen = $state(false);
   /** Открытое меню: настройки раскладки. */
   let popover = $state<"settings" | "analysis" | null>(null);
   let notice = $state("");
+  let analysisButton: HTMLButtonElement | undefined;
   let rendererError = $state("");
   let revision = $state(0);
 
@@ -277,6 +282,17 @@
     }
   }
 
+  type Forms = [string, string, string];
+  const counted = (n: number, forms: Forms) => `${n} ${plural(n, forms)}`;
+  const RESULT: Forms = ["результат", "результата", "результатов"];
+  const RELATED: Forms = ["связанный источник", "связанных источника", "связанных источников"];
+  const NODE: Forms = ["узел", "узла", "узлов"];
+  const LINK: Forms = ["связь", "связи", "связей"];
+  // После «из N»: родительный падеж.
+  const OF_NODE: Forms = ["узла", "узлов", "узлов"];
+  const OF_LINK: Forms = ["связи", "связей", "связей"];
+  const OF_SECTION: Forms = ["раздела", "разделов", "разделов"];
+
   /** Запоминает общий вид (места узлов, камеру, выбор): к нему возвращает «Общий вид». Уже запомненный не перезаписывается, а рассев до готовой раскладки не запоминается. */
   function saveGeneral() {
     if (!generalState && layout && !awaitingLayout) generalState = { positions: layout.save(), camera: { ...cam }, w: size.w, h: size.h, selection: selected ? { ...selected } : null, expanded: { ...expanded }, stopped, top: stageTop };
@@ -295,7 +311,7 @@
     selected = null;
     pendingFocus = null;
     void requestQuery(true);
-    if (query) announce(`Запрос «${query.text}»: ${query.results.length} результатов, окружение глубины ${queryDepth}`);
+    if (query) announce(`Запрос «${query.text}»: ${counted(query.results.length, RESULT)}, окружение глубины ${queryDepth}`);
   }
 
   function restoreGeneral() {
@@ -720,7 +736,7 @@
     }
     pendingFocus = null;
     selected = target;
-    if (target?.type === "node") notice = "";
+    if (target) notice = "";
     schedule();
   }
 
@@ -914,8 +930,7 @@
       const next = neighbourInDirection(selected.index, ...arrows[event.key]);
       if (next !== null) select({ type: "node", index: next });
     } else if (event.key === "Escape") {
-      if (pathView && pathView.to === null) dropOverlay();
-      else select(null);
+      select(null);
     } else if (!mini && event.code === "KeyL" && selectedNode?.kind === "document") startLocal(selectedNode.index);
     else if (!mini && event.code === "KeyP" && selectedNode?.kind === "document") startPath(selectedNode.index);
     else if (!mini && event.code === "KeyI" && selectedNode?.kind === "document") startImpact(selectedNode.index);
@@ -939,6 +954,45 @@
     else return;
     event.stopPropagation();
   }
+
+  /** Escape закрывает по порядку меню, легенду и выбор второй вершины пути; нажатие мимо всплывающей панели закрывает её. Фаза перехвата: холст останавливает свой Escape сам. */
+  function dismiss(element: HTMLElement) {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // Закрываемая панель уносит с собой фокус: тогда он переходит на панель графа, иначе следующий Escape уйдёт мимо.
+      const holdsFocus = (selector: string) => !!document.activeElement?.closest(selector) && element.contains(document.activeElement);
+      if (popover) {
+        if (popover === "analysis") analysisButton?.focus();
+        else if (holdsFocus(".pop")) element.focus({ preventScroll: true });
+        popover = null;
+      } else if (legendOpen && view === "map") {
+        if (holdsFocus(".legend")) element.focus({ preventScroll: true });
+        legendOpen = false;
+      } else if (pathView && pathView.to === null) {
+        dropOverlay();
+        schedule();
+      } else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const onPointer = (event: PointerEvent) => {
+      const at = event.target as Element;
+      if (popover && !(element.contains(at) && at.closest(".pop, [data-pop-toggle]"))) popover = null;
+    };
+    element.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    return {
+      destroy() {
+        element.removeEventListener("keydown", onKeyDown, true);
+        document.removeEventListener("pointerdown", onPointer, true);
+      },
+    };
+  }
+
+  const focusFirst = (element: HTMLElement) => { element.querySelector("button")?.focus(); };
+  /** Карты на экране нет: масштаб, «Вписать» и легенда относятся только к ней. */
+  const offMap = $derived(view !== "map" || !!rendererError);
+  const OFF_MAP = "Сначала вернитесь к карте";
 
   // ---------- Команды списка действий и назначенные им сочетания (keyboard-design.md, «Каталог действий графа»).
 
@@ -975,7 +1029,7 @@
     const full = (run: () => void, reason: () => string | undefined = () => undefined) => map(run, () => (mini ? "Откройте вкладку «Граф»" : reason()));
     const onDocument = (run: (index: number) => void) => full(() => run(picked()!), () => (selectedNode?.kind === "document" ? undefined : "Выберите документ на карте"));
     const node = () => (selectedNode && selectedNode.kind !== "query" ? undefined : "Выберите узел на карте");
-    const onMap = () => (view === "map" && !rendererError ? undefined : "Сначала вернитесь к карте");
+    const onMap = () => (offMap ? OFF_MAP : undefined);
     const variants = () => ((sem?.kind === "meaning-path" ? (sem.meaning?.paths.length ?? 0) : sem ? 0 : paths.length) > 1 ? undefined : "Нет других вариантов пути");
     return {
       "graph.find": full(find),
@@ -988,7 +1042,7 @@
       "graph.project": full(() => { goGeneral(); leaveQuery(); }, () => (query || localView || pathView || inboundView || sem ? undefined : "Уже показан общий граф")),
       "graph.query": full(enterQuery, () => (query ? "Граф запроса уже показан" : queryInput() ? undefined : "Сначала выполните поиск")),
       "graph.pathStart": onDocument(startPath),
-      "graph.pathEnd": full(find, () => (pathView && pathView.to === null ? undefined : "Сначала выберите первую вершину пути")),
+      "graph.pathEnd": full(find, () => (pathView && pathView.to === null ? undefined : "Сначала начните путь: «Путь до…»")),
       "graph.pathNext": full(() => shiftPath(1), variants),
       "graph.pathPrevious": full(() => shiftPath(-1), variants),
       "graph.impact": onDocument(startImpact),
@@ -1056,12 +1110,12 @@
     rebuild(0.5);
   }
 
-  /** «Путь до…»: вторая вершина выбирается щелчком, в поиске узла или в списке; карта не двигается. */
+  /** «Путь до…»: второй документ выбирается щелчком, в поиске узла или в списке; карта не двигается. */
   function startPath(index: number) {
     if (mini || !isDocument(index)) return;
     dropOverlay();
     pathView = { from: index, to: null, directed: false, index: 0 };
-    announce(`Путь от «${label(index)}»: выберите вторую вершину`);
+    announce(`Путь от «${label(index)}»: выберите второй документ`);
     schedule();
   }
 
@@ -1159,7 +1213,7 @@
       notice = result.reason;
       return;
     }
-    app.flash(`Область поиска: ${result.documents} документов из графа${result.skipped ? `; ${result.skipped} исключено: удалены или вне проекта` : ""}`);
+    app.flash(`Область поиска: ${documents(result.documents)} из графа${result.skipped ? `; ${result.skipped} исключено: удалены или вне проекта` : ""}`);
   }
 
   function runAction(id: ActionId) {
@@ -1454,16 +1508,37 @@
     }
   }
 
+  const findQuery = () => findText.trim().toLowerCase();
+
+  /** Совпадения поиска узла: без изолятов фильтра «без связей», которые добавляет `markedNodes`. */
+  function findMatches(): PNode[] {
+    const q = findQuery();
+    return q ? (layout?.nodes.filter((n) => n.node.label.toLowerCase().includes(q)) ?? []) : [];
+  }
+
+  function findCounter(): string {
+    void revision;
+    const total = findMatches().length;
+    if (!total) return "не найдено";
+    return findKey === findQuery() ? `${(findAt % total) + 1} из ${total}` : String(total);
+  }
+
   function runFind(event: KeyboardEvent) {
     if (event.key !== "Enter") return;
-    const q = findText.trim().toLowerCase();
-    const found = layout?.nodes.filter((n) => n.node.label.toLowerCase().includes(q)) ?? [];
+    const found = findMatches();
     if (pathView && pathView.to === null) {
       const doc = found.find((n) => n.node.kind === "document" && n.index !== pathView!.from);
       if (doc) pickPathEnd(doc.index);
       return;
     }
-    if (found.length) select({ type: "node", index: found[0].index });
+    if (!found.length) return;
+    const q = findQuery();
+    findAt = findKey === q ? (findAt + 1) % found.length : 0;
+    findKey = q;
+    const index = found[findAt].index;
+    // Сначала выбор, потом камера: выбор пользователя отменяет прежний отложенный фокус.
+    select({ type: "node", index });
+    focusNode(index);
   }
 
   // Загрузка среза. Каждый ответ полный для области, пределов и раскрытых документов; ответ чужого проекта отбрасывается.
@@ -1684,7 +1759,7 @@
       : e.kind === "markdown_link"
       ? reverseLink(e)
         ? `Взаимные явные ссылки: «${label(e.a)}» → «${label(e.b)}» (${linesText(e)}) и обратная «${label(e.b)}» → «${label(e.a)}» (${linesText(reverseLink(e)!)}). На карте одна линия со стрелкой на каждом конце; направления хранятся отдельно.`
-        : `Явная Markdown-ссылка из «${label(e.a)}» в «${label(e.b)}» (${linesText(e)}); стрелка на конце, куда ведёт ссылка. Число упоминаний не усиливает пружину.`
+        : `Явная Markdown-ссылка из «${label(e.a)}» в «${label(e.b)}» (${linesText(e)}); стрелка на конце, куда ведёт ссылка. Сколько раз документ упомянут, на карту не влияет.`
       : e.kind === "document_similarity"
         ? query
           ? "Метод document-centroid-v1: точный косинус готовых документных представлений внутри области поиска; общий kNN не используется."
@@ -1887,7 +1962,7 @@
   {/each}
 {/snippet}
 {#snippet semNotes(lines: string[], hint = "")}
-  {#each lines as line (line)}<p class="hint" title={[hint, line].filter(Boolean).join(" · ")}>{graphNote(line).text}</p>{/each}
+  {#each lines.filter(hasRussian) as line (line)}<p class="hint" title={[hint, line].filter(Boolean).join(" · ")}>{graphNote(line).text}</p>{/each}
 {/snippet}
 {#snippet semStatus()}
   {#if sem?.state === "loading"}
@@ -1917,6 +1992,15 @@
   {/if}
 {/snippet}
 
+<!-- Под локальным графом его полоса уже несёт «Общий вид»: наложение закрывает только себя. -->
+{#snippet closeOverlay()}
+  {#if localView}
+    <button class="more" onclick={() => { dropOverlay(); schedule(); }}>Закрыть</button>
+  {:else}
+    <button class="more" onclick={goGeneral}>Общий вид</button>
+  {/if}
+{/snippet}
+
 {#snippet forcesForm()}
   {#if mini}
     <h4>Локальный граф</h4>
@@ -1938,7 +2022,7 @@
   {#if !mini}
     <h4>Обновление графа</h4>
     <label class="opt" title="Какой слой перестраивает кнопка «Обновить граф»"><span>Слой</span><select aria-label="Слой для обновления" bind:value={buildLayer} disabled={building}><option value="all">Все слои</option><option value="structure">Структура</option><option value="semantic">Отношения</option><option value="similarity">Близость</option></select></label>
-    <button class="reset" aria-expanded={legendOpen} onclick={() => { legendOpen = !legendOpen; popover = null; }}>Легенда и шкала силы</button>
+    <button class="reset" aria-expanded={legendOpen} disabled={offMap} title={offMap ? OFF_MAP : undefined} onclick={() => { legendOpen = !legendOpen; popover = null; }}>Легенда и шкала силы</button>
     <details class="facts">
       <summary>Сведения</summary>
       <table aria-label="Сведения о графе">
@@ -1953,15 +2037,15 @@
   {/if}
 {/snippet}
 
-<div class="pgw" bind:this={host} use:commandAdapter={graphCommands()}>
+<div class="pgw" tabindex="-1" bind:this={host} use:commandAdapter={graphCommands()} use:dismiss>
 <div class="pg" class:mini role="region" aria-label={mini ? "Мини-граф" : "Физический граф проекта"} data-mode={mode} data-motion={motion} data-nodes={nodeCount} data-links={linkCount} data-loaded={loaded}>
   {#if !mini}
     <div class="top">
     <div class="bar" role="toolbar" aria-label="Управление графом">
       <label class="find">
         <Icon name="search" size={13} width={1.8} />
-        <input type="search" placeholder="Найти узел" aria-label="Найти узел графа" bind:value={findText} onkeydown={runFind} />
-        {#if findText.trim()}<span class="found" role="status">{markedNodes().size}</span>{/if}
+        <input type="search" placeholder="Найти узел" aria-label="Найти узел графа" bind:value={findText} oninput={() => (findKey = "")} onkeydown={runFind} />
+        {#if findText.trim()}<span class="found" role="status">{findCounter()}</span>{/if}
       </label>
       <div class="modes" role="radiogroup" aria-label="Режим связей">
         {#each MODES as m (m)}
@@ -1982,15 +2066,15 @@
       </div>
       <span class="sep"></span>
       <div class="tools">
-        <button aria-label="Уменьшить масштаб" title="Уменьшить масштаб" onclick={() => zoomAt(0.8)}><Icon name="minus" size={14} width={1.8} /></button>
-        <button aria-label="Увеличить масштаб" title="Увеличить масштаб" onclick={() => zoomAt(1.25)}><Icon name="plus" size={14} width={1.8} /></button>
-        <button aria-label="Вписать" title="Вписать граф в панель (F)" onclick={() => fit()}><Icon name="fit" size={14} width={1.8} /></button>
+        <button aria-label="Уменьшить масштаб" title={offMap ? OFF_MAP : "Уменьшить масштаб"} disabled={offMap} onclick={() => zoomAt(0.8)}><Icon name="minus" size={14} width={1.8} /></button>
+        <button aria-label="Увеличить масштаб" title={offMap ? OFF_MAP : "Увеличить масштаб"} disabled={offMap} onclick={() => zoomAt(1.25)}><Icon name="plus" size={14} width={1.8} /></button>
+        <button aria-label="Вписать" title={offMap ? OFF_MAP : "Вписать граф в панель (F)"} disabled={offMap} onclick={() => fit()}><Icon name="fit" size={14} width={1.8} /></button>
         <button aria-label={stopped ? "Запустить движение" : "Остановить движение"} aria-pressed={stopped} title={stopped ? "Запустить движение" : "Остановить движение"} onclick={() => setStopped(!stopped)} disabled={reduced}><Icon name={stopped ? "play" : "pause"} size={14} width={1.8} /></button>
         <button aria-label={view === "list" ? "Показать карту" : "Показать списком"} aria-pressed={view === "list"} title={view === "list" ? "Показать карту" : "Показать списком"} onclick={() => (view = view === "list" ? "map" : "list")}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>
         </button>
-        <button aria-label="Настройки графа" aria-expanded={popover === "settings"} title="Настройки графа: раскладка, порог, слои, легенда, сведения" onclick={() => (popover = popover === "settings" ? null : "settings")}><Icon name="gear" size={14} width={1.8} /></button>
-        <button class="analysis-menu" aria-haspopup="menu" aria-expanded={popover === "analysis"} title="Контекст задачи, обзор тем и аудит связей" onclick={() => (popover = popover === "analysis" ? null : "analysis")}>Анализ ▾</button>
+        <button data-pop-toggle aria-label="Настройки графа" aria-expanded={popover === "settings"} title="Настройки графа: раскладка, порог, слои, легенда, сведения" onclick={() => (popover = popover === "settings" ? null : "settings")}><Icon name="gear" size={14} width={1.8} /></button>
+        <button class="analysis-menu" data-pop-toggle bind:this={analysisButton} aria-haspopup="menu" aria-expanded={popover === "analysis"} title="Контекст задачи, обзор тем и аудит связей" onclick={() => (popover = popover === "analysis" ? null : "analysis")}>Анализ ▾</button>
       </div>
     </div>
     <div class="entry-actions" role="group" aria-label="Действия над документом">
@@ -2017,13 +2101,13 @@
               <button role="radio" aria-checked={localView.depth === d} class:on={localView.depth === d} disabled={localShape.truncated && d > localView.depth} title={localShape.truncated && d > localView.depth ? "Достигнут предел обхода: следующий шаг недоступен" : `Соседи на ${d} шаг${d > 1 ? "а" : ""}`} onclick={() => setLocalDepth(d)}>{d}</button>
             {/each}
           </span>
-          <span>связи: {uiLabel("graphMode", mode).text.toLowerCase()} · узлов {localShape.depthOf.size} · связей {localShape.edgeIds.size}</span>
+          <span>связи: {uiLabel("graphMode", mode).text.toLowerCase()} · {counted(localShape.depthOf.size, NODE)} · {counted(localShape.edgeIds.size, LINK)}</span>
           <button class="more ghost" onclick={markLocal} title="Отметить все документы локального графа для поиска в подграфе">Выбрать весь локальный граф</button>
           <button class="more" onclick={goGeneral}>Общий вид</button>
         </div>
         {#if localShape.truncated}
           <div class="banner" role="status">
-            <span><b>Достигнут предел обхода:</b> показано {localShape.depthOf.size} из {localShape.known.nodes} узлов, {localShape.edgeIds.size} из {localShape.known.edges} связей.</span>
+            <span><b>Достигнут предел обхода:</b> показано {localShape.depthOf.size} из {counted(localShape.known.nodes, OF_NODE)}, {localShape.edgeIds.size} из {counted(localShape.known.edges, OF_LINK)}.</span>
             {#if localView.step < LOCAL_LIMITS.length - 1}<button class="more" onclick={moreLocal}>Показать ещё</button>{:else}<span>Максимум вида: уменьшите глубину или выберите другой режим связей.</span>{/if}
           </div>
         {:else if localShape.depthOf.size <= 1}
@@ -2034,7 +2118,7 @@
         <div class="qbar" role="region" aria-label="Путь по карте">
           {#if pathView.to === null}
             <b class="qtext" title={label(pathView.from)}>Путь от «{label(pathView.from)}»</b>
-            <span>выберите вторую вершину щелчком, в поиске узла или в списке</span>
+            <span>выберите второй документ: щёлкните его на карте, найдите в поле «Найти узел» или выберите в списке</span>
             <button class="more" onclick={dropOverlay}>Отмена</button>
           {:else if currentPath}
             <b class="qtext" title="{label(pathView.from)} → {label(pathView.to)}">Путь по карте: {label(pathView.from)} → {label(pathView.to)}</b>
@@ -2045,14 +2129,14 @@
             </span>
             <label class="chk"><input type="checkbox" checked={pathView.directed} onchange={(e) => { pathView!.directed = e.currentTarget.checked; pathView!.index = 0; }} /> по направлению ссылок</label>
             <button class="more ghost" data-semantic="meaning-path" title="Путь по утверждениям смыслового слоя с основанием каждого шага" onclick={() => startMeaning()}>Смысловой путь</button>
-            <button class="more" onclick={goGeneral}>Общий вид</button>
+            {@render closeOverlay()}
           {:else}
             <b class="qtext">Путь: {label(pathView.from)} → {label(pathView.to)}</b>
             <span>В режиме «{uiLabel("graphMode", mode).text}»{pathView.directed ? " по направлению ссылок" : ""} пути не длиннее {PATH_MAX_HOPS} шагов нет</span>
             {#if mode !== "all"}<button class="more ghost" onclick={() => setMode("all")}>Искать во всех связях</button>{/if}
             {#if pathView.directed}<button class="more ghost" onclick={() => { pathView!.directed = false; }}>Не учитывать направление</button>{/if}
             <button class="more ghost" data-semantic="meaning-path" title="Путь по утверждениям смыслового слоя с основанием каждого шага" onclick={() => startMeaning()}>Смысловой путь</button>
-            <button class="more" onclick={goGeneral}>Общий вид</button>
+            {@render closeOverlay()}
           {/if}
         </div>
         {#if currentPath}
@@ -2061,7 +2145,7 @@
       {/if}
       {#if marks.size}
         <div class="qbar" role="region" aria-label="Подграф">
-          <b>Подграф: {marks.size} узлов · {subgraphDocs.length} документов</b>
+          <b>Подграф: {counted(marks.size, NODE)} · {documents(subgraphDocs.length)}</b>
           <button class="more ghost" disabled={!subgraphDocs.length} title={subgraphDocs.length ? "Заменить область поиска документами подграфа" : "В подграфе нет документов"} onclick={searchInSubgraph}>Искать в подграфе</button>
           <button class="more ghost" disabled={!subgraphFiles.length} title={subgraphFiles.length ? "Собрать контекст задачи по документам подграфа: подграф передаётся областью документов" : "В подграфе нет документов"} onclick={() => openContext(true)}>Собрать контекст</button>
           <button class="more" onclick={clearMarks}>Очистить</button>
@@ -2070,8 +2154,8 @@
       {#if inboundView}
         <div class="qbar" role="region" aria-label="Кто ссылается">
           <b class="qtext" title={label(inboundView.center)}>Кто ссылается на «{label(inboundView.center)}»</b>
-          <span>{inboundView.state === "loading" ? "читаем индекс ссылок…" : inboundView.state === "error" ? "не удалось прочитать" : `${inboundView.sources.length} документов`}</span>
-          <button class="more" onclick={goGeneral}>Общий вид</button>
+          <span>{inboundView.state === "loading" ? "читаем индекс ссылок…" : inboundView.state === "error" ? "не удалось прочитать" : documents(inboundView.sources.length)}</span>
+          {@render closeOverlay()}
         </div>
       {/if}
       {#if sem}
@@ -2080,7 +2164,7 @@
           <div class="qbar" role="region" aria-label="Влияние изменения">
             <b class="qtext" title={label(sem.center)}>Что затронет правка «{label(sem.center)}»</b>
             <span>{#if sem.impact}прямое {sem.impact.direct.length} · косвенное {sem.impact.indirect.length} · ссылки-соседи {impactNeighbours.length}{:else}{wait}{/if}</span>
-            <button class="more" onclick={goGeneral}>Общий вид</button>
+            {@render closeOverlay()}
           </div>
           {#if sem.impact}<div class="banner" role="status"><span>Результат означает «проверить описание», а не «сломано». Ссылки-соседи — не доказанная зависимость.</span></div>{/if}
         {:else if sem.kind === "meaning-path" && sem.center !== null && sem.to !== null}
@@ -2088,7 +2172,7 @@
           <div class="qbar" role="region" aria-label="Смысловой путь">
             <b class="qtext" title="{label(sem.center)} → {label(sem.to)}">Смысловой путь: {label(sem.center)} → {label(sem.to)}</b>
             {#if mp && mp.paths.length}
-              <span>{mp.paths.length} {mp.paths.length === 1 ? "вариант" : "вариантов"}</span>
+              <span>{counted(mp.paths.length, ["вариант", "варианта", "вариантов"])}</span>
               <span class="depth">вариант {Math.min(sem.index, mp.paths.length - 1) + 1} из {mp.paths.length}
                 <button aria-label="Предыдущий смысловой путь" title="Предыдущий вариант ([)" disabled={mp.paths.length < 2} onclick={() => shiftMeaning(-1)}>◀</button>
                 <button aria-label="Следующий смысловой путь" title="Следующий вариант (])" disabled={mp.paths.length < 2} onclick={() => shiftMeaning(1)}>▶</button>
@@ -2097,7 +2181,7 @@
             {:else}<span>{wait}</span>{/if}
             <label class="chk"><input type="checkbox" checked={sem.structural} onchange={(e) => startMeaning(e.currentTarget.checked)} /> со структурными шагами</label>
             <button class="more ghost" onclick={backToMapPath}>Путь по карте</button>
-            <button class="more" onclick={goGeneral}>Общий вид</button>
+            {@render closeOverlay()}
           </div>
         {:else if sem.kind === "context"}
           <div class="qbar" role="region" aria-label="Контекст задачи">
@@ -2105,23 +2189,23 @@
             {#if sem.context}
               <span>{PROFILES.find((p) => p.id === ctxProfile)?.label.toLowerCase()} · {sem.context.covered} из {sem.context.total} ролей · {(sem.context.usedBytes / 1024).toFixed(1)}{sem.context.maxBytes ? ` из ${(sem.context.maxBytes / 1024).toFixed(0)}` : ""} КБ</span>
             {:else}<span>{sem.state === "form" ? "заполните задачу в инспекторе" : wait}</span>{/if}
-            <button class="more" onclick={goGeneral}>Общий вид</button>
+            {@render closeOverlay()}
           </div>
         {:else if sem.kind === "topics"}
           <div class="qbar" role="region" aria-label="Обзор тем">
             <b>Обзор тем</b>
-            <span>{sem.topics ? `${sem.topics.topics.length} тем · ${sem.topics.documents.size} документов` : wait}</span>
+            <span>{sem.topics ? `${counted(sem.topics.topics.length, ["тема", "темы", "тем"])} · ${documents(sem.topics.documents.size)}` : wait}</span>
             <span class="depth" role="radiogroup" aria-label="Группировка тем">
               <button role="radio" aria-checked={sem.grouping === "communities"} class:on={sem.grouping === "communities"} class="wide" onclick={() => openTopics("communities")}>Сообщества</button>
               <button role="radio" aria-checked={sem.grouping === "modules"} class:on={sem.grouping === "modules"} class="wide" onclick={() => openTopics("modules")}>Модули</button>
             </span>
-            <button class="more" onclick={goGeneral}>Общий вид</button>
+            {@render closeOverlay()}
           </div>
         {:else if sem.kind === "audit"}
           <div class="qbar" role="region" aria-label="Аудит связей">
             <b>Аудит связей</b>
-            <span>{sem.audit ? `${sem.audit.sections.reduce((n, s) => n + s.findings.length, 0)} находок · ${sem.audit.documents.size} документов` : wait}</span>
-            <button class="more" onclick={goGeneral}>Общий вид</button>
+            <span>{sem.audit ? `${counted(sem.audit.sections.reduce((n, s) => n + s.findings.length, 0), ["находка", "находки", "находок"])} · ${documents(sem.audit.documents.size)}` : wait}</span>
+            {@render closeOverlay()}
           </div>
         {/if}
       {/if}
@@ -2132,7 +2216,7 @@
       <div class="qbar" role="region" aria-label="Вид запроса">
         <span class="qsq" aria-hidden="true"></span>
         <b class="qtext" title={query.text}>Запрос «{query.text}»</b>
-        <span>{queryResultCount} результатов{#if queryRelatedCount} · {queryRelatedCount} связанных источников{/if}</span>
+        <span>{counted(queryResultCount, RESULT)}{#if queryRelatedCount} · {counted(queryRelatedCount, RELATED)}{/if}</span>
         <button class="more" disabled={queryLoading} onclick={() => void requestQuery(false, true)}>Проверить источники</button>
         <span>{uiLabel("searchMode", query.applied).text}{query.requested !== query.applied ? ` (запрошен «${uiLabel("searchMode", query.requested).text}»)` : ""} · {uiLabel("score", query.scoreKind).text}</span>
         <span class="depth" role="radiogroup" aria-label="Окружение результатов">Окружение
@@ -2150,7 +2234,7 @@
       {/if}
       {#if queryShape?.truncated}
         <div class="banner" role="status">
-          <span><b>Показано {queryShape.shown.nodes} из {queryShape.known.nodes} узлов · {queryShape.shown.edges} из {queryShape.known.edges} связей.</b> Результаты не вытесняются окружением.</span>
+          <span><b>Показано {queryShape.shown.nodes} из {counted(queryShape.known.nodes, OF_NODE)} · {queryShape.shown.edges} из {counted(queryShape.known.edges, OF_LINK)}.</b> Результаты не вытесняются окружением.</span>
           {#if queryAtMaximum}<span>Достигнут предел вида: уменьшите глубину или режим связей.</span>{:else}<button class="more" onclick={moreQuery}>Показать ещё</button>{/if}
         </div>
       {/if}
@@ -2158,7 +2242,7 @@
     {/if}
     {#if status}
       <div class="banner state" class:quiet={!(controls.updateEnabled || status.error || status.file_errors_total)} role="status" aria-label="Состояние графа">
-        <span title={`${status.completeness ?? "unknown"} · ${status.job_state ?? "idle"}`}>{graphDataLabel(status)} · {uiLabel("completeness", status.completeness ?? "unknown").text}{uiLabel("graphJob", status.job_state ?? "idle").text ? ` · ${uiLabel("graphJob", status.job_state ?? "idle").text}` : ""}</span>
+        <span title={`${status.completeness ?? "unknown"} · ${status.job_state ?? "idle"}`}>{graphDataLabel(status)} · {uiLabel("completeness", status.completeness ?? "unknown").text}{(status.job_state ?? "idle") !== "idle" ? ` · ${uiLabel("graphJob", status.job_state ?? "idle").text}` : ""}</span>
         {#if controls.staleReason}<span>Ждёт обновления: {controls.staleReason}</span>{/if}
         <button class="more" disabled={!controls.updateEnabled} title={controls.updateReason} onclick={() => void startBuild()}>{controls.updateLabel}</button>
         <button class="more ghost" disabled={!controls.stopEnabled} title={controls.stopReason} onclick={() => void stopBuild()}>Остановить построение</button>
@@ -2215,11 +2299,10 @@
       <span class="menu-anchor" bind:this={menuAnchor} tabindex="-1" aria-hidden="true" onfocus={() => canvas?.focus({ preventScroll: true })}></span>
       {#if tip}<div class="tip" style:left="{Math.min(tip.x + 12, size.w - 190)}px" style:top="{Math.max(2, tip.y + 14)}px" role="tooltip">{tip.text}</div>{/if}
       {#if loaded && !loadError && slice.docCount > 0 && slice.edges.length === 0}<p class="note" role="status">У документов области нет допущенных связей: порог близости не пройден, ссылок нет.</p>{/if}
-      {#if toast}<div class="toast" role="status" aria-live="polite">{toast}</div>{/if}
       <div class="status" role="status">
         <span class="dot {motion}" title={uiLabel("motion", motion).text}></span>
         {#if query}
-          {#if !mini}{uiLabel("motion", motion).text} · {/if}<b>Запрос: {queryResultCount} результатов</b><span class:lt={mini}>{#if queryRelatedCount} · {queryRelatedCount} связанных источников{/if} · узлов {queryShape?.shown.nodes ?? 0}{#if !mini} · связей {queryShape?.shown.edges ?? 0}{/if} · {uiLabel("graphMode", mode).text.toLowerCase()}</span>
+          {#if !mini}{uiLabel("motion", motion).text} · {/if}<b>Запрос: {counted(queryResultCount, RESULT)}</b><span class:lt={mini}>{#if queryRelatedCount} · {counted(queryRelatedCount, RELATED)}{/if} · {counted(queryShape?.shown.nodes ?? 0, NODE)}{#if !mini} · {counted(queryShape?.shown.edges ?? 0, LINK)}{/if} · {uiLabel("graphMode", mode).text.toLowerCase()}</span>
         {:else if mini && isLocal() && focusIndex !== null}
           <b>Локальный граф</b> · <span class="lt" title={slice.nodes[focusIndex].label}>{slice.nodes[focusIndex].label}</span>{#if nodeCount <= 1} · нет связей в режиме «{uiLabel("graphMode", mode).text}»{:else} · {uiLabel("graphMode", mode).text.toLowerCase()}{/if}
         {:else if !mini && localView && localShape}
@@ -2249,7 +2332,7 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9c3-3 5 3 8 0s5 3 8 0M4 16c3-3 5 3 8 0s5 3 8 0" /></svg>
             {/if}
           </button>
-          <button aria-label="Настройки раскладки" aria-expanded={popover === "settings"} title="Настройки раскладки" onclick={() => (popover = popover === "settings" ? null : "settings")}><Icon name="gear" size={13} width={1.8} /></button>
+          <button data-pop-toggle aria-label="Настройки раскладки" aria-expanded={popover === "settings"} title="Настройки раскладки" onclick={() => (popover = popover === "settings" ? null : "settings")}><Icon name="gear" size={13} width={1.8} /></button>
           <button aria-label="Открыть полный граф" title="Открыть полный граф вкладкой" onclick={() => openFull()}><Icon name="arrow-right" size={13} width={1.8} /></button>
         </div>
         {#if popover === "settings"}
@@ -2258,7 +2341,7 @@
         {#if selectedNode}
           <div class="caption" role="status">
             <b title={selectedNode.label}>{selectedNode.label}</b>
-            <span>{connections.length} связей</span>
+            <span>{counted(connections.length, LINK)}</span>
             {#if selectedNode.kind !== "query"}
               <button class="inline" onclick={() => openSource(selectedNode.index)}>Открыть</button>
               <button class="inline" onclick={() => openFull(selectedNode.index)}>В графе</button>
@@ -2266,18 +2349,9 @@
           </div>
         {/if}
       {/if}
-      {#if popover === "settings" && !mini}
-        <section class="pop full" aria-label="Настройки графа">{@render forcesForm()}</section>
-      {/if}
-      {#if popover === "analysis" && !mini}
-        <div class="pop menu" role="menu" aria-label="Анализ" tabindex="-1" onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); popover = null; } }}>
-          <button role="menuitem" data-analysis="context" onclick={() => openContext(marks.size > 0)}>Контекст задачи<small>источники по ролям под задачу</small></button>
-          <button role="menuitem" data-analysis="topics" onclick={() => openTopics()}>Обзор тем<small>темы проекта и их представители</small></button>
-          <button role="menuitem" data-analysis="audit" onclick={openAudit}>Аудит связей<small>изоляты, неразрешённые ссылки, кандидаты</small></button>
-        </div>
-      {/if}
       {#if legendOpen && !mini}
-        <section class="legend" aria-label="Легенда графа">
+        <section class="legend" aria-label="Легенда графа" use:focusFirst>
+          <button class="close" aria-label="Закрыть легенду" title="Закрыть легенду" onclick={() => { host.focus({ preventScroll: true }); legendOpen = false; }}>×</button>
           <h4>Виды связей</h4>
           {#each EDGE_KINDS as kind (kind)}
             <div class="row"><svg width="34" height="12" viewBox="0 0 34 12" aria-hidden="true"><line x1="1" y1="6" x2="29" y2="6" stroke={palette?.kindCss[kind] ?? "currentColor"} stroke-width="2.2" stroke-dasharray={dash(kind)} />{#if kind === "markdown_link"}<path d="M33 6l-6-3.5v7z" fill={palette?.kindCss[kind] ?? "currentColor"} />{/if}</svg>{uiLabel("edgeKind", kind).text}<small>{kind === "markdown_link" ? "стрелка на конце «куда ссылаются»" : kind === "chunk_similarity" ? "штрих, без стрелки" : "сплошная, без стрелки"}</small></div>
@@ -2320,6 +2394,17 @@
         </ul>
       </div>
     {/if}
+      {#if toast}<div class="toast" role="status" aria-live="polite">{toast}</div>{/if}
+    {#if popover === "settings" && !mini}
+      <section class="pop full" aria-label="Настройки графа">{@render forcesForm()}</section>
+    {/if}
+    {#if popover === "analysis" && !mini}
+      <div class="pop menu" role="menu" aria-label="Анализ" tabindex="-1" use:focusFirst>
+        <button role="menuitem" data-analysis="context" onclick={() => { analysisButton?.focus(); openContext(marks.size > 0); }}>Контекст задачи<small>источники по ролям под задачу</small></button>
+        <button role="menuitem" data-analysis="topics" onclick={() => { analysisButton?.focus(); openTopics(); }}>Обзор тем<small>темы проекта и их представители</small></button>
+        <button role="menuitem" data-analysis="audit" onclick={() => { analysisButton?.focus(); openAudit(); }}>Аудит связей<small>изоляты, неразрешённые ссылки, кандидаты</small></button>
+      </div>
+    {/if}
     <!-- Поверх карты и списка: служебные строки запроса не двигают панель. -->
     {#if queryLoading}<p class="qnote wait" role="status">Строится граф запроса…</p>{/if}
     {#if queryError}<p class="qnote" role="alert">{queryError}</p>{/if}
@@ -2327,6 +2412,7 @@
 
   {#if !mini}
     <aside class="inspector" aria-label="Инспектор графа">
+      {#if notice}<p class="notice" role="status">{notice}</p>{/if}
       {#if sem}
         {#if sem.kind === "impact" && sem.center !== null}
           <section class="viewbox" aria-label="Влияние изменения">
@@ -2370,7 +2456,7 @@
                 <ol class="conns steps">
                   {#each path.steps as step, i (i)}
                     <li>
-                      <span class="name" title={step.hint}>{i + 1}. {step.sentence}</span>
+                      <span class="name" title={step.sentence}>{i + 1}. {step.sentence}</span>
                       <small>{step.forward ? "ход по направлению утверждения" : "ход против направления утверждения"}{step.negative ? " · в источнике отрицание" : ""}</small>
                       {#each step.conditions as c, k (k)}<small>условие: {c}</small>{/each}
                       {@render proofList(step.proofs)}
@@ -2419,7 +2505,7 @@
                 {#each tv.topics as t (t.id)}
                   <li class:on={sem.topic === t.number}>
                     <span class="name" title={t.label}><b>{t.number}.</b> {t.label}</span>
-                    <small>{t.members.length} документов</small>
+                    <small>{documents(t.members.length)}</small>
                     <span class="row-actions">
                       <button class="inline" aria-pressed={sem.topic === t.number} onclick={() => pickTopic(t.number)}>{sem.topic === t.number ? "Показать все темы" : "Показать на карте"}</button>
                       <button class="inline" onclick={() => markTopic(t)}>В подграф</button>
@@ -2493,7 +2579,7 @@
           {:else if !inboundView.sources.length}
             <p class="hint" role="status">Ни один документ не ссылается на «{label(inboundView.center)}» по индексу ссылок на диске.</p>
           {:else}
-            <p class="hint">Ссылаются {inboundView.sources.length}. Это явные ссылки в тексте, а не доказанные зависимости; открытие источника область поиска не меняет.</p>
+            <p class="hint">{plural(inboundView.sources.length, ["Ссылается", "Ссылаются", "Ссылаются"])} {documents(inboundView.sources.length)}. Это явные ссылки в тексте, а не доказанные зависимости; открытие источника область поиска не меняет.</p>
             <ul class="conns">
               {#each inboundView.sources as source (source.path)}
                 {@const onMap = onMapIndex(source.path)}
@@ -2532,7 +2618,7 @@
           {/if}
         </div>
         {#if selectedNode.kind === "document" && expanded[selectedNode.index] && expanded[selectedNode.index] < selectedNode.chunks}
-          <p class="trunc" role="status">Показано {expanded[selectedNode.index]} из {selectedNode.chunks} разделов. <button class="inline" onclick={() => void moreChunks(selectedNode.index)} disabled={loading}>Ещё {Math.min(PORTION, selectedNode.chunks - expanded[selectedNode.index])}</button></p>
+          <p class="trunc" role="status">Показано {expanded[selectedNode.index]} из {counted(selectedNode.chunks, OF_SECTION)}. <button class="inline" onclick={() => void moreChunks(selectedNode.index)} disabled={loading}>Ещё {Math.min(PORTION, selectedNode.chunks - expanded[selectedNode.index])}</button></p>
         {/if}
         {#if selectedNode.kind === "query" && query}
           <p class="origin">Запрос поиска. Режим «{uiLabel("searchMode", query.applied).text}», {uiLabel("score", query.scoreKind).text}. Граф по тексту запроса ничего не ищет: на карте документы выдачи и их окружение по ссылкам и по смыслу.</p>
@@ -2582,23 +2668,26 @@
           <h3>{edgeTitle(selectedEdge)}</h3>
         </header>
         <p class="origin">{originText(selectedEdge)}</p>
-        <table aria-label="Числа связи">
-          <tbody>
-            <tr><th>{selectedEdge.kind === "query_result" ? "Оценка поиска" : "Исходная близость"}</th><td>{selectedEdge.raw === null ? (selectedEdge.kind === "query_result" ? "нет" : "нет (ссылка)") : selectedEdge.raw.toFixed(3)}</td></tr>
-            {#if selectedEdge.kind === "markdown_link"}<tr><th>Строки в тексте</th><td>{linesText(selectedEdge)}</td></tr>{/if}
-            <tr><th>Сила s</th><td>{selectedEdge.s.toFixed(3)}{selectedEdge.kind === "markdown_link" ? " (факт наличия)" : ""}</td></tr>
-            <tr><th>Толщина</th><td>{widthOf(drawStrength(selectedEdge)).toFixed(2)} px</td></tr>
-            <tr><th>Яркость</th><td>{pct(brightnessOf(drawStrength(selectedEdge)))} цвета вида</td></tr>
-            <tr><th>Притяжение q(s)</th><td>{springOf(selectedEdge.s).toFixed(3)}</td></tr>
-            <tr><th>Пружина после ограничения</th><td>{springOfSelected === null ? "—" : springOfSelected.toFixed(3)}</td></tr>
-          </tbody>
-        </table>
         <p class="hint">{selectedEdge.kind === "markdown_link" ? "Все ссылки имеют одну силу: частота не показывает важность." : selectedEdge.kind === "query_result" ? "Оценка поиска — не вероятность правильного ответа; оценка модели и оценка по близости не сопоставимы." : "Близость не доказывает зависимость и не заменяет ссылку."} Значения разных видов не сопоставимы.</p>
         <div class="actions">
           <button class="act" onclick={() => select({ type: "node", index: selectedEdge.a })}>Узел: {label(selectedEdge.a).slice(0, 22)}</button>
           <button class="act" onclick={() => select({ type: "node", index: selectedEdge.b })}>Узел: {label(selectedEdge.b).slice(0, 22)}</button>
           {#if selectedEdge.kind === "markdown_link" && selectedEdge.lines.length}<button class="act" onclick={() => openSource(selectedEdge.a, selectedEdge.lines[0])}><Icon name="doc" size={13} width={1.8} /> Источник ссылки</button>{/if}
         </div>
+        <details class="facts">
+          <summary>Подробнее</summary>
+          <table aria-label="Числа связи">
+            <tbody>
+              <tr><th>{selectedEdge.kind === "query_result" ? "Оценка поиска" : "Исходная близость"}</th><td>{selectedEdge.raw === null ? (selectedEdge.kind === "query_result" ? "нет" : "нет (ссылка)") : selectedEdge.raw.toFixed(3)}</td></tr>
+              {#if selectedEdge.kind === "markdown_link"}<tr><th>Строки в тексте</th><td>{linesText(selectedEdge)}</td></tr>{/if}
+              <tr><th>Сила s</th><td>{selectedEdge.s.toFixed(3)}{selectedEdge.kind === "markdown_link" ? " (факт наличия)" : ""}</td></tr>
+              <tr><th>Толщина</th><td>{widthOf(drawStrength(selectedEdge)).toFixed(2)} px</td></tr>
+              <tr><th>Яркость</th><td>{pct(brightnessOf(drawStrength(selectedEdge)))} цвета вида</td></tr>
+              <tr><th>Притяжение q(s)</th><td>{springOf(selectedEdge.s).toFixed(3)}</td></tr>
+              <tr><th>Пружина после ограничения</th><td>{springOfSelected === null ? "—" : springOfSelected.toFixed(3)}</td></tr>
+            </tbody>
+          </table>
+        </details>
       {:else}
         <header><span class="kind">Граф проекта</span><h3>Выберите документ</h3></header>
         <p class="hint">Щёлкните узел или найдите документ по названию — граф покажет, что с ним связано, и откроет источник. Движение камеры область поиска не меняет.</p>
@@ -2617,7 +2706,6 @@
       {#if query?.bundle}
         <GraphSearchBundle graph={query.bundle} states={Object.fromEntries(query.results.map(r => [r.path,r.status]))} related={query.applied === "mix"} embedded selected={packageIndex} onselect={(index) => { packageIndex = index; schedule(); }} />
       {/if}
-      {#if notice}<p class="notice" role="status">{notice}</p>{/if}
     </aside>
   {/if}
 </div>
@@ -2626,6 +2714,7 @@
 <style>
   .menu-anchor { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   .pgw { display: flex; flex: 1; min-width: 0; min-height: 0; height: 100%; container-type: inline-size; }
+  .pgw:focus { outline: none; }
   .pg { position: relative; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto minmax(0, 1fr); flex: 1; min-height: 0; min-width: 0; height: 100%; background: var(--panel); font-size: var(--fs-sm); color: var(--text); overflow: hidden; }
   .pg.mini { display: flex; flex-direction: column; }
   .top { grid-column: 1 / -1; grid-row: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -2688,6 +2777,8 @@
   .tools button:hover, .mini-tools button:hover { background: var(--accent-soft); color: var(--accent-text); }
   .tools button[aria-pressed="true"], .tools button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
   .tools button:disabled, .mini-tools button:disabled { opacity: 0.4; cursor: default; }
+  .tools button:disabled:hover { background: transparent; color: var(--muted); }
+  .reset:disabled { opacity: 0.5; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .status { position: absolute; left: 8px; bottom: 6px; display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); background: color-mix(in srgb, var(--panel) 85%, transparent); padding: 1px 6px; border-radius: var(--r-sm); max-width: calc(100% - 16px); }
   .status b { white-space: nowrap; }
@@ -2709,8 +2800,9 @@
   .legend { position: absolute; top: 8px; right: 8px; width: 250px; max-height: calc(100% - 16px); overflow: auto; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--panel); box-shadow: var(--shadow); z-index: 4; }
   .legend h4, .inspector h4 { margin: 8px 0 3px; font-size: var(--fs-xs); letter-spacing: 0.02em; color: var(--muted); font-weight: 600; }
   .pop { position: absolute; top: 30px; right: 4px; width: min(230px, calc(100% - 8px)); padding: 6px 8px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--panel); box-shadow: var(--shadow); z-index: 5; }
-  .pop.full { top: 8px; right: 8px; width: 260px; }
-  .pop.menu { top: 34px; width: 230px; padding: 4px; display: flex; flex-direction: column; }
+  /* Всплывающие панели полного графа не выше карты: в узкой панели они прокручиваются, а не обрезаются. */
+  .pop.full { top: 8px; right: 8px; width: 260px; max-height: calc(100% - 16px); overflow: auto; }
+  .pop.menu { top: 34px; width: 230px; max-height: calc(100% - 42px); overflow: auto; padding: 4px; display: flex; flex-direction: column; }
   .pop.menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 8px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text); font-size: var(--fs-sm); text-align: left; }
   .pop.menu button:hover { background: var(--accent-soft); color: var(--accent-text); }
   .pop.menu small { font-size: var(--fs-xs); color: var(--muted); }
@@ -2723,7 +2815,9 @@
   .slider span { flex: none; width: 104px; }
   .thr-row span { flex: none; }
   .reset { margin-top: 4px; border: 1px solid var(--line-2); background: transparent; color: var(--muted); border-radius: var(--r-xs); padding: 1px 8px; font-size: var(--fs-xs); }
-  .legend h4:first-child { margin-top: 0; }
+  .legend h4:first-of-type { margin-top: 0; }
+  .legend .close { float: right; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); }
+  .legend .close:hover { background: var(--accent-soft); color: var(--accent-text); }
   .legend .row { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
   .legend small { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); }
   .legend .scale { display: flex; gap: 8px; }
@@ -2743,6 +2837,9 @@
   .viewbox .steps { padding-left: 0; }
   .viewbox li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 2px 4px; font-size: var(--fs-sm); }
   .viewbox li small { color: var(--muted); font-size: var(--fs-xs); }
+  /* Текст шага и находки — сам ответ: переносится, а не обрезается. */
+  .viewbox .conns.steps li { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; }
+  .viewbox .conns.steps .name, .viewbox .conns.rich .name { flex: none; max-width: 100%; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .qbar .chk { display: inline-flex; align-items: center; gap: 4px; }
   .hint { margin: 4px 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
   .inspector { grid-column: 2; grid-row: 2; min-height: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--line); background: var(--panel); }
@@ -2765,7 +2862,7 @@
   td { text-align: right; font-variant-numeric: tabular-nums; }
   tr + tr { border-top: 1px solid var(--line); }
   .trunc { margin: 4px 0; padding: 3px 6px; border-radius: var(--r-xs); background: var(--mid-soft); font-size: var(--fs-xs); }
-  .notice { margin: 8px 0 0; padding: 4px 6px; border-radius: var(--r-xs); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); }
+  .notice { position: sticky; top: 0; z-index: 1; margin: 0 0 8px; padding: 4px 6px; border-radius: var(--r-xs); background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--panel); color: var(--accent-text); font-size: var(--fs-xs); }
   .list { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
   .list-tools { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
   .list-tools input[type="search"] { flex: 1; height: 24px; border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 0 6px; background: transparent; font-size: var(--fs-xs); }
@@ -2777,7 +2874,8 @@
   .glyph { width: 8px; height: 8px; flex: none; background: var(--muted); border-radius: 50%; }
   .glyph.chunk { border-radius: 1px; transform: rotate(45deg) scale(0.8); background: var(--faint); }
   @container (max-width: 640px) {
-    .pg:not(.mini) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 38%); }
+    .pg:not(.mini) { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(40%) minmax(180px, 1fr) minmax(0, 30%); }
+    .top { min-height: 0; overflow-y: auto; }
     .stage { grid-column: 1; }
     .inspector { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); }
     .find input { width: 90px; }

@@ -3,9 +3,9 @@
   // здесь только вид: подсветка CommonMark и GFM, продолжение списков, автопары, подсветка найденного отрывка.
   import { onMount, untrack } from "svelte";
   import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
-  import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from "@codemirror/view";
+  import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
   import { defaultKeymap, history, historyKeymap, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
-  import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
+  import { getSearchQuery, openSearchPanel, search, searchKeymap } from "@codemirror/search";
   import { autocompletion, closeBrackets, closeBracketsKeymap, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
   import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
   import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -117,6 +117,7 @@
     ".cm-panel.cm-search": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 6px", padding: "6px 30px 6px 10px", fontFamily: "var(--sans)" },
     ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": { margin: "0", fontSize: "11.5px" },
     ".cm-panel.cm-search label": { display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--muted)" },
+    ".cm-search-status": { fontSize: "var(--fs-xs)", color: "var(--muted)", minWidth: "7em" },
     ".cm-textfield": { background: "var(--panel)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: "5px", padding: "2px 6px" },
     ".cm-textfield:focus": { borderColor: "var(--accent)", outline: "none" },
     ".cm-button": { background: "var(--panel)", backgroundImage: "none", color: "var(--muted)", border: "1px solid var(--line)", borderRadius: "5px", padding: "2px 8px" },
@@ -139,6 +140,47 @@
     "close": "Закрыть",
     "current match": "текущее совпадение",
     "on line": "в строке",
+  });
+
+  /** Больше не считаем: в панели «999+». */
+  const MATCH_LIMIT = 999;
+
+  /** Строка панели поиска: «3 из 7», без выбранного совпадения — «Найдено: 7», при нуле — «Не найдено». */
+  function searchStatusText(state: EditorState): string {
+    const query = getSearchQuery(state);
+    if (!query.search) return "";
+    if (!query.valid) return "Ошибка в выражении";
+    const { from, to } = state.selection.main;
+    const cursor = query.getCursor(state);
+    let total = 0, current = 0;
+    for (let step = cursor.next(); !step.done && total <= MATCH_LIMIT; step = cursor.next()) {
+      total++;
+      if (step.value.from === from && step.value.to === to) current = total;
+    }
+    if (!total) return "Не найдено";
+    const shown = total > MATCH_LIMIT ? `${MATCH_LIMIT}+` : String(total);
+    return current && current <= MATCH_LIMIT ? `${current} из ${shown}` : `Найдено: ${shown}`;
+  }
+
+  const searchStatus = ViewPlugin.fromClass(class {
+    update(update: ViewUpdate) {
+      // Панель CodeMirror появляется в том же обновлении: дописываем строку после него.
+      const { view } = update;
+      if (!update.docChanged && !update.selectionSet && !update.transactions.some((tr) => tr.effects.length)) return;
+      queueMicrotask(() => {
+        const field = view.dom.querySelector(".cm-search [name=search]");
+        if (!field) return;
+        let status = view.dom.querySelector<HTMLElement>(".cm-search-status");
+        if (!status) {
+          status = document.createElement("span");
+          status.className = "cm-search-status";
+          status.setAttribute("role", "status");
+          field.after(status);
+        }
+        const text = searchStatusText(view.state);
+        if (status.textContent !== text) status.textContent = text;
+      });
+    }
   });
 
   const placement = (pos: number) => EditorView.scrollIntoView(pos, { y: "center" });
@@ -292,6 +334,7 @@
           undoHistory.of(history()),
           phrases,
           search(),
+          searchStatus,
           closeBrackets(),
           autocompletion({ override: [linkSource], icons: false, defaultKeymap: true }),
           syntaxHighlighting(style),

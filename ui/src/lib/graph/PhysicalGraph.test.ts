@@ -357,13 +357,13 @@ it("вид запроса: после поиска граф перестраив
   await settle();
   expect(target.querySelector(".qbar")).not.toBeNull();
   expect(target.querySelector(".qbar")!.textContent).toContain("Запрос «как работает граф»");
-  expect(target.querySelector(".qbar")!.textContent).toContain("3 результатов");
+  expect(target.querySelector(".qbar")!.textContent).toContain("3 результата");
   expect(target.querySelector(".qbar")!.textContent).toContain("Оценка модели");
   // Запрос, три результата и их окружение; не весь проект.
   const nodes = Number(panel().dataset.nodes);
   expect(nodes).toBeGreaterThanOrEqual(4);
   expect(nodes).toBeLessThan(36);
-  expect(target.textContent).toContain("Запрос: 3 результатов");
+  expect(target.textContent).toContain("Запрос: 3 результата");
   // Связь запроса с каждым результатом видна, даже в режиме «Ссылки».
   expect(Number(panel().dataset.links)).toBeGreaterThanOrEqual(3);
   // Граф ничего не запрашивал у воркера заново ради запроса.
@@ -635,7 +635,7 @@ it("«Кто ссылается»: читает индекс ссылок, по�
   await act("inbound");
   expect(rpc.mock.calls.find((c) => c[0] === "links_of")![1]).toEqual({ project: "C:/a", path: "docs/features/doc-04.md" });
   const box = target.querySelector<HTMLElement>('.viewbox[aria-label="Кто ссылается"]')!;
-  expect(strip("Кто ссылается")?.textContent).toContain("2 документов");
+  expect(strip("Кто ссылается")?.textContent).toContain("2 документа");
   expect(box.textContent).toContain("Документ 3: adr");
   expect(box.textContent).toContain("строки 4, 9");
   expect(box.textContent).toContain("zzz.md · строки 2 · вне карты");
@@ -677,7 +677,7 @@ it("«Путь до…»: вторая вершина выбирается в п
   component = mount(PhysicalGraph, { target });
   await settle();
   await act("path");
-  expect(strip("Путь по карте")?.textContent).toContain("выберите вторую вершину");
+  expect(strip("Путь по карте")?.textContent).toContain("выберите второй документ");
   expect(button("Отмена")).toBeDefined();
   await find("Документ 6:");
   const bar = strip("Путь по карте")!;
@@ -726,12 +726,12 @@ it("подграф: «В подграф» в инспекторе, «Выбра�
   const mark = () => [...target.querySelectorAll<HTMLButtonElement>(".inspector .actions button")].find((b) => b.textContent === "В подграф" || b.textContent === "Из подграфа")!;
   mark().click();
   await settle();
-  expect(strip("Подграф")?.textContent).toContain("Подграф: 1 узлов · 1 документов");
+  expect(strip("Подграф")?.textContent).toContain("Подграф: 1 узел · 1 документ");
   expect(mark().textContent).toBe("Из подграфа");
   await act("nearby");
   button("Выбрать весь локальный граф")!.click();
   await settle();
-  expect(strip("Подграф")?.textContent).toContain("Подграф: 3 узлов · 3 документов");
+  expect(strip("Подграф")?.textContent).toContain("Подграф: 3 узла · 3 документа");
   // Область ещё прежняя, поиск не запускался.
   expect([...app.selected]).toEqual([]);
   expect(rpc.mock.calls.some((c) => c[0] === "search")).toBe(false);
@@ -848,4 +848,96 @@ it("полоса над картой не двигает узлы на экра�
     expect(x).toBeCloseTo(before[i][0], 5);
     expect(y + 41).toBeCloseTo(before[i][1], 5);
   });
+});
+
+it("поиск узла: Enter перебирает совпадения по кругу, счётчик называет место, без совпадений — «не найдено»", async () => {
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  const found = () => target.querySelector(".find .found")!.textContent;
+  const chosen = () => target.querySelector(".inspector h3")!.textContent;
+  // Названия вида «Документ N: модуль»: двенадцать из них принадлежат модулю manual.
+  await find("manual");
+  expect(found()).toBe("1 из 12");
+  const first = chosen();
+  const input = target.querySelector<HTMLInputElement>('[aria-label="Найти узел графа"]')!;
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle();
+  expect(found()).toBe("2 из 12");
+  expect(chosen()).not.toBe(first);
+  await find("zzzz");
+  expect(found()).toBe("не найдено");
+});
+
+it("Escape и нажатие мимо закрывают меню и легенду; «Анализ» берёт фокус и возвращает его", async () => {
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  const press = (from: Element) => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); flushSync(); };
+  const menu = target.querySelector<HTMLButtonElement>(".analysis-menu")!;
+  menu.click();
+  await settle();
+  expect(document.activeElement?.getAttribute("data-analysis")).toBe("context");
+  press(document.activeElement!);
+  expect(target.querySelector(".pop.menu")).toBeNull();
+  expect(document.activeElement).toBe(menu);
+  target.querySelector<HTMLButtonElement>('[aria-label="Настройки графа"]')!.click();
+  await settle();
+  document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  flushSync();
+  expect(target.querySelector(".pop.full")).toBeNull();
+  target.querySelector<HTMLButtonElement>('[aria-label="Настройки графа"]')!.click();
+  await settle();
+  button("Легенда и шкала силы")!.click();
+  await settle();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Закрыть легенду");
+  press(document.activeElement!);
+  expect(target.querySelector(".legend")).toBeNull();
+  expect(document.activeElement).toBe(target.querySelector(".pgw"));
+});
+
+it("в списке настройки и «Анализ» открываются, а масштаб и «Вписать» выключены с причиной", async () => {
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  target.querySelector<HTMLButtonElement>('[aria-label="Показать списком"]')!.click();
+  await settle();
+  for (const name of ["Уменьшить масштаб", "Увеличить масштаб", "Вписать"]) {
+    const control = target.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
+    expect(control.disabled).toBe(true);
+    expect(control.title).toBe("Сначала вернитесь к карте");
+  }
+  target.querySelector<HTMLButtonElement>('[aria-label="Настройки графа"]')!.click();
+  await settle();
+  expect(target.querySelector(".pop.full")).not.toBeNull();
+  target.querySelector<HTMLButtonElement>(".analysis-menu")!.click();
+  await settle();
+  expect(target.querySelector(".pop.menu")).not.toBeNull();
+});
+
+it("инспектор: сообщение стоит первым; у связи действия выше чисел, числа убраны в «Подробнее»", async () => {
+  app.activeDocument = "docs/features/doc-04.md";
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  const inspector = () => target.querySelector<HTMLElement>(".inspector")!;
+  [...inspector().querySelectorAll<HTMLButtonElement>(".actions button")].find((b) => b.textContent === "Закрепить")!.click();
+  await settle();
+  expect(inspector().firstElementChild?.textContent).toContain("Узел закреплён");
+  inspector().querySelector<HTMLButtonElement>(".conns button")!.click();
+  await settle();
+  const details = inspector().querySelector("details.facts")!;
+  expect(details.querySelector("summary")!.textContent).toBe("Подробнее");
+  expect(details.querySelector('table[aria-label="Числа связи"]')).not.toBeNull();
+  expect(inspector().querySelector(".actions")!.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("наложение поверх локального графа закрывает только себя, «Общий вид» остаётся один", async () => {
+  app.activeDocument = "docs/features/doc-04.md";
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  await act("nearby");
+  await act("path");
+  await find("Документ 5:");
+  expect([...target.querySelectorAll(".qbar button")].filter((b) => b.textContent === "Общий вид")).toHaveLength(1);
+  button("Закрыть")!.click();
+  await settle();
+  expect(strip("Путь по карте")).toBeNull();
+  expect(strip("Локальный граф")).not.toBeNull();
 });

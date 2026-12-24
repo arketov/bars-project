@@ -250,6 +250,8 @@ it("«Смысловой путь» из пути по карте: запрос 
   expect(strip("Путь по карте")).toBeNull();
   const steps = target.querySelector<HTMLElement>('.viewbox[aria-label="Шаги смыслового пути"]')!;
   expect(steps.textContent).toContain("1. Показ связей зависит от Порог");
+  // Подсказка шага повторяет фразу целиком, а не код предиката.
+  expect(steps.querySelector(".name")!.getAttribute("title")).toContain("Показ связей зависит от Порог");
   expect(steps.textContent).toContain("ход против направления утверждения");
   expect(steps.textContent).toContain("Показ связей зависит от порога.");
   expect(steps.textContent).toContain("Кратчайший путь не объясняет причину");
@@ -349,17 +351,17 @@ it("«Обзор тем»: темы номерами на документах, 
   await settle();
   await analysis("topics");
   expect(queries()[0]).toMatchObject({ operation: "explore", analysis: "topics", whole_scope: true, grouping: "communities" });
-  expect(strip("Обзор тем")?.textContent).toContain("2 тем · 3 документов");
+  expect(strip("Обзор тем")?.textContent).toContain("2 темы · 3 документа");
   const box = target.querySelector<HTMLElement>('.viewbox[aria-label="Темы проекта"]')!;
   expect(box.textContent).toContain("1. Граф / Связи");
-  expect(box.textContent).toContain("2 документов");
+  expect(box.textContent).toContain("2 документа");
   expect(box.textContent).toContain("Названия собраны из заголовков представителей, а не придуманы");
   box.querySelector<HTMLButtonElement>(".conns.topics li button[aria-pressed]")!.click();
   await settle();
   expect(box.querySelector<HTMLButtonElement>('.conns.topics li button[aria-pressed="true"]')!.textContent).toBe("Показать все темы");
   [...box.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "В подграф")!.click();
   await settle();
-  expect(strip("Подграф")?.textContent).toContain("Подграф: 2 узлов · 2 документов");
+  expect(strip("Подграф")?.textContent).toContain("Подграф: 2 узла · 2 документа");
   [...strip("Обзор тем")!.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === "Модули")!.click();
   await settle();
   expect(queries().at(-1)).toMatchObject({ grouping: "modules" });
