@@ -10,7 +10,7 @@
   {#if followLink.pending?.wt}<p>Документ появится в worktree «{followLink.pending.wt}».</p>{/if}
   <p>Создать документ по этому пути? Папка должна существовать.</p>
   {#if followLink.error}<p role="alert">{followLink.error}</p>{/if}
-  <footer><button disabled={followLink.busy} onclick={() => followLink.pending = null}>Отмена</button><button class="btn" disabled={followLink.busy} onclick={() => void followLink.create()}>Создать документ</button></footer>
+  <footer><button class="ghost" disabled={followLink.busy} onclick={() => followLink.pending = null}>Отмена</button><button class="btn" disabled={followLink.busy} onclick={() => void followLink.create()}>Создать документ</button></footer>
 </dialog>
 <style>
   dialog { width: min(440px, calc(100vw - 60px)); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; background: var(--panel); color: var(--text); }

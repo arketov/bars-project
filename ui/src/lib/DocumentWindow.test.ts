@@ -132,3 +132,25 @@ it("Ctrl+S записывает сразу, Ctrl+Shift+E переключает 
   expect(press("KeyE", true)).toBe(true);
   expect(section.querySelector(".md")).not.toBeNull();
 });
+
+it("переименование открытого документа не создаёт редактор заново: буфер и отмена переезжают на новый путь", async () => {
+  const node = document.querySelector<HTMLElement>(".cm-editor")!, view = EditorView.findFromDOM(node)!;
+  const buffer = editors.get("C:/p", "docs/a.md")!;
+  vi.mocked(documentWrite).mockResolvedValue({ status: "saved", revision: "r2" });
+  vi.mocked(documentRevision).mockResolvedValue({ status: "ok", revision: "r2" } as never);
+  view.dispatch({ changes: { from: view.state.doc.length, insert: "правка\n" }, userEvent: "input.type" }); flushSync();
+  await editors.flush(); await settle();
+  try {
+    await moved.accept({ project: "C:/p", from: "docs/a.md", to: "docs/b.md" });
+    await settle(); await settle();
+    expect(document.querySelector(".cm-editor")).toBe(node);
+    expect(editors.get("C:/p", "docs/b.md")).toBe(buffer);
+    // Смена состояния буфера после переноса не пересоздаёт его: attach не отслеживается эффектом.
+    vi.mocked(documentWrite).mockResolvedValue({ status: "saved", revision: "r3" });
+    expect(undo(view)).toBe(true); flushSync();
+    await editors.flush(); await settle(); await settle();
+    expect(editors.get("C:/p", "docs/b.md")).toBe(buffer);
+    expect(buffer.views).toBe(1);
+    expect(documentWrite).toHaveBeenLastCalledWith("C:/p", "docs/b.md", "# а\n", "r2", "lf", false);
+  } finally { editors.discard(buffer); }
+});

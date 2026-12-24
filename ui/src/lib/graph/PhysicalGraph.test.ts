@@ -537,6 +537,8 @@ it("явная карточка выбирает результат именно
   await settle();
   expect(app.graphFocus).toBeNull();
   expect(target.querySelector(".inspector h3")?.textContent).toContain("Документ 7");
+  // Раздел и строки фрагмента стоят на разных строках.
+  expect(target.querySelector(".inspector .conns li.frag")).not.toBeNull();
 });
 
 it("полный граф открывается на открытом документе: узел выбран, действия над документом доступны по причине (ISS-58)", async () => {
@@ -728,6 +730,68 @@ it("«Путь до…»: нет пути в режиме — причина и 
   await settle();
   expect(panel().dataset.mode).toBe("all");
   expect(strip("Путь по карте")!.textContent).toContain("вариант 1 из");
+});
+
+const pressMap = async (init: KeyboardEventInit) => {
+  panel().querySelector("canvas")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  await settle();
+};
+
+it("«Путь до…»: стрелки только переносят выбор, второй документ подтверждает Enter", async () => {
+  app.activeDocument = "docs/features/doc-04.md";
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  await act("path");
+  const chosen = () => target.querySelector(".inspector header h3")!.textContent!;
+  const start = chosen();
+  // Сосед есть не в каждую сторону: первая стрелка, сдвинувшая выбор.
+  for (const key of ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"]) {
+    await pressMap({ key });
+    expect(strip("Путь по карте")!.textContent).toContain("выберите второй документ");
+    if (chosen() !== start) break;
+  }
+  const end = chosen();
+  expect(end).not.toBe(start);
+  await pressMap({ key: "Enter" });
+  expect(strip("Путь по карте")!.textContent).toContain(`${start} → ${end}`);
+  expect(chosen()).toBe(start);
+  // Разделы не раскрывались.
+  expect(panel().dataset.nodes).toBe("36");
+});
+
+it("O на карте открывает источник выбранного документа в любой раскладке, а в поле поиска — нет", async () => {
+  const open = vi.spyOn(app, "openDocument").mockResolvedValue(undefined);
+  app.activeDocument = "docs/features/doc-04.md";
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  target.querySelector('[aria-label="Найти узел графа"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "o", code: "KeyO", bubbles: true }));
+  expect(open).not.toHaveBeenCalled();
+  await pressMap({ key: "щ", code: "KeyO" });
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/features/doc-04.md", focus: true }));
+});
+
+it("меню «Анализ» ходит стрелками, Home и End, Tab его закрывает", async () => {
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  const menu = target.querySelector<HTMLButtonElement>(".analysis-menu")!;
+  menu.click();
+  await settle();
+  const press = (key: string) => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); flushSync(); };
+  const item = () => document.activeElement?.getAttribute("data-analysis");
+  press("ArrowDown");
+  expect(item()).toBe("topics");
+  press("End");
+  expect(item()).toBe("audit");
+  press("ArrowDown");
+  expect(item()).toBe("context");
+  press("ArrowUp");
+  expect(item()).toBe("audit");
+  press("Home");
+  expect(item()).toBe("context");
+  press("Tab");
+  expect(target.querySelector(".pop.menu")).toBeNull();
+  expect(document.activeElement).toBe(menu);
 });
 
 it("подграф: «В подграф» в инспекторе, «Выбрать весь локальный граф» и «Искать в подграфе» заменяют область поиска документами подграфа (2.3.7)", async () => {

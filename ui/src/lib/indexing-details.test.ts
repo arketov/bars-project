@@ -37,6 +37,16 @@ it("renders running and queued jobs of the same project without duplicate keys",
   expect(document.querySelectorAll(".q")).toHaveLength(2);
 });
 
+it("на паузе нет оценки оставшегося времени и «Идёт проверка»", () => {
+  app.activity!.running = { ...project, project: project.path, kind: "check", priority: "explicit", docs_done: 2, docs_total: 10, chunks_done: 3, chunks_per_second: 1, elapsed_seconds: 20, current_file: null, embed_device: "cpu", attempt: 0 };
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  expect(document.body.textContent).toContain("осталось около");
+  app.activity!.paused = true; flushSync();
+  expect(document.querySelector(".lead")!.textContent!.trim()).toBe("Индексация на паузе.");
+  expect(document.body.textContent).not.toContain("осталось");
+  expect(document.body.textContent).not.toContain("Идёт проверка");
+});
+
 it("opens details from the project while history is blocked, then shows the last result", async () => {
   app.activity!.queue = [{ project: project.path, name: project.name, kind: "check", priority: "explicit", files: 3 }];
   let finish!: (value: OperationEventsOutput) => void;

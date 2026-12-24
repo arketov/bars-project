@@ -4,19 +4,28 @@
   import { theme } from "./theme.svelte";
   import Icon from "./Icon.svelte";
   import Notifications from "./Notifications.svelte";
+  /** Пауза замораживает всю очередь; у проекта есть задание или документы, которые она держит. */
+  const held = $derived(
+    !app.workerDown && !!app.project && !!app.activity?.paused &&
+      (app.activity.running?.project === app.project.path || app.waitingOf(app.project.path) > 0 ||
+        app.activity.queue.some((job) => job.project === app.project?.path)),
+  );
   /** Строка состояния: заголовок и вторая строка (время обновления, ход). */
   function statusText(): [string, string] {
     const status = app.status;
     const running = app.activity?.running;
+    // Без связи последний снимок не подтверждает ни «актуален», ни идущую индексацию.
+    if (app.workerDown) return ["Нет связи с воркером", app.project ? "данные могли устареть" : ""];
     // До первого списка проектов «Нет проектов» было бы неправдой.
-    if (!app.project) return [app.projectsLoaded ? "Нет проектов" : app.workerDown ? "Нет связи с воркером" : "Загрузка…", ""];
+    if (!app.project) return [app.projectsLoaded ? "Нет проектов" : "Загрузка…", ""];
     if (running && running.project === app.project.path) {
       const percent = app.progressOf(app.project.path);
-      return percent === null ? ["Индексация", "обход папки"] : ["Индексация", `проект ${percent} %`];
+      return [held ? "Индексация на паузе" : "Индексация", percent === null ? "обход папки" : `проект ${percent} %`];
     }
     if (app.project.state === "unavailable") return ["Папка проекта не найдена", ""];
     if (app.project.state === "reindex_required") return ["Нужна переиндексация", ""];
     const waiting = app.waitingOf(app.project.path);
+    if (held) return ["Индексация на паузе", waiting > 0 ? `${plural(waiting, ["ждёт", "ждут", "ждут"])} ${documents(waiting)}` : ""];
     if (waiting > 0) return [`${plural(waiting, ["Ждёт", "Ждут", "Ждут"])} ${documents(waiting)}`, "поиск работает по готовому"];
     const problem = app.activity?.problems.find(p => p.project === app.project?.path);
     if (problem) return [problemStatus(problem), "Нажмите, чтобы посмотреть"];
@@ -30,13 +39,13 @@
   const status = $derived(statusText());
 
   const statusDot = $derived(
-    !app.project
+    app.workerDown || !app.project
       ? "off"
       : app.project.state === "reindex_required"
         ? "warn"
         : app.project.state === "unavailable"
           ? "off"
-          : app.progressOf(app.project.path) !== null || app.waitingOf(app.project.path) > 0
+          : held || app.progressOf(app.project.path) !== null || app.waitingOf(app.project.path) > 0
             ? "busy"
             : (app.activity?.problems.some((p) => p.project === app.project?.path) ?? false)
               ? "warn"
@@ -44,7 +53,7 @@
   );
 </script>
   {#snippet summary()}
-    <span class="dot {statusDot}"></span>
+    <span class="dot {statusDot}" class:still={held}></span>
     <span class="text">
       <span class="line1">{status[0]}</span>
       {#if status[1]}<span class="line2">{status[1]}</span>{/if}
@@ -74,6 +83,7 @@
   .text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
   .line1, .line2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .line2 { font-size: var(--fs-xs); color: var(--muted); }
   .tools { display: flex; gap: 1px; flex: none; }
+  .dot.still { animation: none; }
   .iconbtn { display: grid; place-items: center; padding: 3px; border: 0; border-radius: var(--r-xs); background: none; color: var(--muted); }
   .iconbtn:hover { background: var(--panel-2); color: var(--text); } .tools :global(.bell) { padding: 3px; }
 </style>

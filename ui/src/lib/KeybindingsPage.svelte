@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { keybindings } from './keybindings.svelte';
   import { catalog, bindingFor, conflicts, contextTitles, defaultBinding, fromEvent, invalid, label, platform, signature, validate, type Binding, type Overrides } from './keybindings';
   const stored = () => JSON.stringify(keybindings.snapshot.profile.platforms[platform] ?? {});
@@ -33,6 +33,12 @@
     const binding = fromEvent(event);
     if (!binding) { error = 'Клавиша не распознана или идёт ввод IME/AltGr'; return; }
     event.preventDefault(); event.stopPropagation(); candidate = binding; error = '';
+    // Enter должен подтверждать запись, а не нажимать «Отмену». При конфликте «Принять» выключена: фокус остаётся в диалоге на «Отмене».
+    const dialog = event.currentTarget as HTMLElement;
+    void tick().then(() => {
+      const ready = dialog.querySelector<HTMLButtonElement>('[data-accept]:not(:disabled)');
+      (ready ?? dialog.querySelector<HTMLButtonElement>('[data-cancel]'))?.focus();
+    });
   }
   function accept(replace = false) {
     if (!candidate || candidateError || collision.length && !replace) return;
@@ -71,7 +77,7 @@
     <h2>{catalog.find(c => c.id === editing)?.title}</h2><p>Нажмите сочетание; Escape — отмена.</p><p>{candidate ? label(candidate) : 'Ожидание клавиш'}</p>
     {#if candidateError}<p role="alert">{candidateError}</p>{/if}
     {#each collision as [a, b]}<p role="alert">{a.title} ({contextTitles[a.context]}) ↔ {b.title} ({contextTitles[b.context]})</p>{/each}
-    <button disabled={!candidate || !!candidateError || !!collision.length} onclick={() => accept()}>Принять</button>{#if collision.length}<button disabled={!!candidateError} onclick={() => accept(true)}>Переназначить сюда</button>{/if}<button onclick={stop}>Отмена</button>
+    <button data-accept disabled={!candidate || !!candidateError || !!collision.length} onclick={() => accept()}>Принять</button>{#if collision.length}<button disabled={!!candidateError} onclick={() => accept(true)}>Переназначить сюда</button>{/if}<button data-cancel onclick={stop}>Отмена</button>
   </dialog>
 {/if}
 {#if resetOpen}<dialog open use:modal aria-label="Сброс сочетаний" oncancel={() => resetOpen = false}><p>Сбросить все назначения? Изменится только черновик. Повреждённый файл заменится после сохранения.</p><button onclick={() => { draft = {}; recovery = keybindings.snapshot.recovery; revision = keybindings.snapshot.profile.revision; resetOpen = false; }}>Сбросить</button><button onclick={() => resetOpen = false}>Отмена</button></dialog>{/if}

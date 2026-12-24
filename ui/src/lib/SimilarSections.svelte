@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { call } from "./api";
+  import { app } from "./app.svelte";
   import { BarsError, type ModuleInfo, type SearchHit, type SimilarOutput } from "./types";
   import { decimal, moduleLabel } from "./format";
   import { renderChunk } from "./markdown";
@@ -67,7 +68,7 @@
       <details><summary>Текст исходного отрывка</summary><div class="text">{@html renderChunk(reply.source.text)}</div></details>
     </div>
     <p class="note" role="status">Показано {visible.length} из {reply.results.length} (не больше {reply.limit}{reply.clamped ? ", ограничено настройками" : ""}).</p>
-    {#if reply.indexing}<p role="status">Идёт индексация: результат может быть неполным. В очереди: {reply.pending}.</p>{/if}
+    {#if reply.indexing}<p role="status">{app.activity?.paused ? "Индексация на паузе" : "Идёт индексация"}: результат может быть неполным. В очереди: {reply.pending}.</p>{/if}
     {#if !reply.results.length}<p>Других разделов в выбранной области нет.</p>
     {:else if validThreshold && !visible.length}<p>Нет разделов с такой близостью. Уменьшите число в «Близость не ниже».</p>{/if}
     {#each visible as hit}

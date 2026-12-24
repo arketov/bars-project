@@ -14,6 +14,7 @@ import { BarsError, type SettingsOutput } from "./types";
 import { keybindings } from './keybindings.svelte';
 import { treeState } from './tree-state.svelte';
 import { viewKey } from './view-key';
+import { buildTree } from './tree';
 vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), call: vi.fn() }));
 let component: ReturnType<typeof mount> | undefined;
 const project = { path: "C:/А", name: "А", docs_root: "docs", state: "ready" as const, modules: [{ name: "manual", documents: 1 }] };
@@ -93,13 +94,14 @@ it('горячая клавиша RU открывает общий поиск; �
 
 it('список команд сохраняет цель вкладки и доступен кнопкой после снятия сочетания', async () => {
   component=mount(Workspace,{target:document.body});flushSync();await settle();
-  app.openSettings();flushSync();await settle();
+  await openDoc('docs/a.md');
   window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyP',key:'З',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));flushSync();await settle();
   const modal=document.querySelector<HTMLDialogElement>('dialog[aria-label="Список действий"]')!;
   expect(modal.open).toBe(true);
   const query=modal.querySelector<HTMLInputElement>('input')!;query.value='Закрыть вкладку';query.dispatchEvent(new Event('input',{bubbles:true}));flushSync();
   query.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));flushSync();await settle();
-  expect(document.querySelector('[data-panel-kind="settings"]')).toBeNull();
+  await settle();
+  expect(document.querySelector('[data-workspace-panel="document:docs/a.md"]')).toBeNull();
   keybindings.active={'commands.open':null};
   document.querySelector<HTMLButtonElement>('[aria-label="Список действий"]')!.click();flushSync();expect(modal.open).toBe(true);
 });
@@ -212,7 +214,7 @@ it("слой сохраняет общий запрос, показывает о
   expect(app.consentOpen).toBe(true); expect(modal.open).toBe(false);
   app.count = null;
 });
-afterEach(async () => { if (component) await unmount(component); component = undefined; document.body.replaceChildren(); app.viewer = null; app.current = null; settings.draft = null; settings.saved = null; vi.restoreAllMocks(); });
+afterEach(async () => { if (component) await unmount(component); component = undefined; document.body.replaceChildren(); app.viewer = null; app.current = null; settings.draft = null; settings.saved = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it("несколько документов справа, подсветка и режим вкладки сохраняются при переключении", async () => {
   component = mount(Workspace, { target: document.body }); flushSync();
   app.query = "сохранить запрос";
@@ -555,4 +557,123 @@ it("диалог несохранённого называет копию worktr
   expect(items.filter(text => text.includes("worktree · ветка"))).toHaveLength(1);
   [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(b => b.textContent === 'Вернуться')!.click(); await settle();
   buffers.forEach(buffer => editors.discard(buffer));
+});
+
+/** jsdom раскладку не считает: наблюдатели запоминаются, а срабатывают по вызову из теста. */
+function fakeResizeObservers() {
+  // У одного элемента остаётся последний наблюдатель: окно подписывается позже Dockview.
+  const observed = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) { observed.set(target, this.callback); }
+    unobserve() {}
+    disconnect() {}
+  });
+  return (target: Element, width = 0, height = 0) => observed.get(target)!([{ target, contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver);
+}
+const activePanel = () => document.querySelector(".workspace")!.getAttribute("data-active-panel");
+const navButton = (title: string) => [...document.querySelectorAll<HTMLButtonElement>("nav button")].find(b => b.textContent === title)!;
+
+it("после выбора по Ctrl+O фокус на заголовке вкладки; повторный выбор не уводит фокус из неё", async () => {
+  answerRead("Б");
+  app.docsRoot = "docs";
+  app.tree = buildTree(["a", "b"].map(name => ({ path: `docs/${name}.md`, module: ".", title: name, chunks: 1 })), "docs");
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md");
+  const section = (path: string) => document.querySelector<HTMLElement>(`section[data-document-path="${path}"]`)!;
+  const choose = async (path: string) => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyO", key: "щ", ctrlKey: true, bubbles: true, cancelable: true })); flushSync(); await settle();
+    const query = document.querySelector<HTMLInputElement>('dialog[aria-label="Открыть документ"] input')!;
+    query.value = path; query.dispatchEvent(new Event("input", { bubbles: true })); flushSync();
+    query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); flushSync(); await settle(); await settle();
+  };
+  section("docs/a.md").querySelector<HTMLElement>('[aria-label="Исходник / рендер"]')!.focus();
+  await choose("docs/b.md");
+  expect(document.activeElement).toBe(section("docs/b.md").querySelector("header"));
+  const eye = section("docs/b.md").querySelector<HTMLElement>('[aria-label="Исходник / рендер"]')!;
+  eye.focus();
+  await choose("docs/b.md");
+  expect(document.activeElement).toBe(eye);
+});
+
+it("изменение размера окна не меняет ширину правой зоны, и открытие второго документа её не двигает", async () => {
+  const resize = fakeResizeObservers();
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  const host = document.querySelector(".dock")!;
+  const saved = () => JSON.parse(localStorage.getItem(layoutKey(project.path))!);
+  const right = () => saved().layout.grid.root.data.at(-1).size;
+  resize(host, 1000, 700); await settle();
+  await openDoc("docs/a.md");
+  expect(right()).toBe(400);
+  resize(host, 1900, 900); await settle();
+  expect(saved().layout.grid.width).toBe(1900);
+  expect(right()).toBe(400);
+  await openDoc("docs/b.md");
+  expect(right()).toBe(400);
+  // Скрытое окно сообщает нулевой размер: зоны не трогаются.
+  resize(host, 0, 0); await settle();
+  expect(saved().layout.grid.width).toBe(1900);
+  expect(saved().zones.rightWidth).toBe(400);
+});
+
+it("суженная полоса вкладок показывает активную вкладку и не спорит с ручной прокруткой", async () => {
+  const resize = fakeResizeObservers();
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md"); await openDoc("docs/b.md");
+  const list = document.querySelector<HTMLElement>('[data-workspace-panel="document:docs/b.md"]')!.closest<HTMLElement>(".dv-tabs-container")!;
+  const tab = list.querySelector<HTMLElement>(".dv-active-tab")!;
+  let width = 400, scrolled = 0;
+  Object.defineProperty(list, "clientWidth", { configurable: true, get: () => width });
+  Object.defineProperty(list, "scrollLeft", { configurable: true, get: () => scrolled, set: (value: number) => { scrolled = value; } });
+  Object.defineProperty(tab, "offsetLeft", { configurable: true, get: () => 500 });
+  Object.defineProperty(tab, "offsetWidth", { configurable: true, get: () => 140 });
+  // Первое наблюдение — восстановленная раскладка: полоса стоит в начале.
+  resize(list); expect(scrolled).toBe(240);
+  // Появился счётчик скрытых вкладок.
+  width = 362; resize(list); expect(scrolled).toBe(278);
+  // Пользователь отлистал полосу: колебание ширины и даже заметное сужение её не возвращают.
+  scrolled = 0; width = 360; resize(list); expect(scrolled).toBe(0);
+  width = 300; resize(list); expect(scrolled).toBe(0);
+  // Вкладку переключили без изменения ширины: отлистанную от новой вкладки полосу колебание тоже не трогает.
+  await openDoc("docs/a.md");
+  const other = list.querySelector<HTMLElement>(".dv-active-tab")!;
+  expect(other).not.toBe(tab);
+  Object.defineProperty(other, "offsetLeft", { configurable: true, get: () => 0 });
+  Object.defineProperty(other, "offsetWidth", { configurable: true, get: () => 140 });
+  scrolled = 500; width = 298; resize(list); expect(scrolled).toBe(500);
+});
+
+it("«Документы» возвращает к читаемому документу, а после его закрытия — к оставшемуся", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md"); await openDoc("docs/b.md"); await openDoc("docs/c.md");
+  const tab = (path: string) => document.querySelector<HTMLElement>(`[data-workspace-panel="document:${path}"]`)!.closest<HTMLElement>('[role="tab"]')!;
+  tab("docs/c.md").dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })); flushSync();
+  expect(activePanel()).toBe(documentId("docs/a.md"));
+  navButton("Поиск").click(); flushSync(); await settle();
+  expect(activePanel()).toBe("search");
+  navButton("Документы").click(); flushSync(); await settle();
+  expect(activePanel()).toBe(documentId("docs/a.md"));
+  tab("docs/a.md").querySelector<HTMLElement>(".dv-default-tab-action")!.click(); flushSync(); await settle();
+  navButton("Поиск").click(); flushSync(); await settle();
+  navButton("Документы").click(); flushSync(); await settle();
+  expect([documentId("docs/b.md"), documentId("docs/c.md")]).toContain(activePanel());
+});
+
+it("меню «Панели» переносит фокус на открытую вкладку, а после перемещения — на кнопку меню", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openFromMenu("Логи");
+  expect(document.activeElement?.getAttribute("role")).toBe("tab");
+  expect(document.activeElement?.textContent).toContain("Логи");
+  await openFromMenu("Активную панель влево");
+  expect(document.activeElement).toBe(navButton("Панели ▾"));
+});
+
+it("крестик внутри «Аудитов» закрывает вкладку и оставляет фокус на активной вкладке", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  app.openAudits(); flushSync(); await settle();
+  const cross = document.querySelector<HTMLButtonElement>('[aria-label="Закрыть «Аудиты»"]')!;
+  cross.focus(); cross.click(); flushSync(); await settle();
+  expect(document.querySelector('[data-panel-kind="audits"]')).toBeNull();
+  expect(document.activeElement?.getAttribute("role")).toBe("tab");
+  expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
 });

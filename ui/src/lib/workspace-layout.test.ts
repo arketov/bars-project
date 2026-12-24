@@ -188,3 +188,8 @@ it("прежняя раскладка с общим id открывается о
   api.fromJSON(decodeLayout(text, "А")!.layout);
   expect(api.panels.filter(p => p.id === id)).toHaveLength(1);
 });
+it("расширение окна без событий раскладки: zones.size() возвращает зоне прежнюю ширину", () => {
+  create(); const p = doc(); sync(); expect(p.group.width).toBe(480);
+  api.layout(1900, 800); zones.size();
+  expect(p.group.width).toBe(480); expect(zones.state.rightWidth).toBe(480);
+});

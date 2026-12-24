@@ -53,7 +53,9 @@
       <h1>{project.name}</h1>
       {#if app.workerDown}<Banner kind="warn" title="Нет связи с воркером" text="{app.workerDown}. Показаны последние известные данные; данные могут быть устаревшими." />{/if}
       <p class="lead">
-        {#if rebuilding}
+        {#if paused && (running || queued)}
+          Индексация на паузе.
+        {:else if rebuilding}
           Полная переиндексация по вашему согласию: индекс строится заново в отдельном файле.
         {:else if running}
           Идёт проверка проекта: bars сверяет документы с индексом.
@@ -99,7 +101,7 @@
               <span class="big">{running.docs_done}</span>
               <span class="muted">из {documents(running.docs_total)}</span>
               <span class="sp"></span>
-              <span class="muted">{left === null ? "оценка времени — после первых документов" : `осталось около ${duration(left)}`}</span>
+              {#if !paused}<span class="muted">{left === null ? "оценка времени — после первых документов" : `осталось около ${duration(left)}`}</span>{/if}
             </div>
             <div class="pbar" class:stripe={!paused} class:paused style="margin-top:10px"><i style="transform:translateX({percent - 100}%)"></i></div>
             <div class="stats">

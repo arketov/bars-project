@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushSync, mount, unmount } from "svelte";
+import { app } from "./app.svelte";
 import { insertInto, itemsFor, place } from "./contextmenu";
+import ContextMenu from "./ContextMenu.svelte";
+import { registerTabHost } from "./workspace-tabs";
+
+vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), call: vi.fn(async () => ({})), documentEditors: vi.fn(async () => []) }));
 
 function field(tag: "input" | "textarea", value: string, start = 0, end = 0) {
   const el = document.createElement(tag);
@@ -50,5 +56,61 @@ describe("place", () => {
   it("не выпускает меню за границы окна", () => {
     expect(place(990, 790, 200, 100, 1000, 800)).toEqual({ left: 796, top: 696 });
     expect(place(10, 10, 200, 100, 1000, 800)).toEqual({ left: 10, top: 10 });
+  });
+});
+
+describe("ContextMenu с клавиатуры", () => {
+  let component: ReturnType<typeof mount> | undefined;
+  let unregister: (() => void) | undefined;
+  const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); flushSync(); };
+  const items = () => document.querySelectorAll('[role="menuitem"]');
+  const press = async (key: string, shiftKey = false) => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+    await settle();
+  };
+  function start() {
+    app.current = "C:/проект";
+    component = mount(ContextMenu, { target: document.body.appendChild(document.createElement("div")) });
+    flushSync();
+  }
+  afterEach(async () => {
+    if (component) await unmount(component);
+    component = undefined;
+    unregister?.();
+    app.current = null;
+    document.body.replaceChildren();
+  });
+
+  it.each(["panel-tab", "file"])("Shift+F10 на вкладке открывает меню её содержимого (%s), Escape возвращает на вкладку", async (kind) => {
+    unregister = registerTabHost({ panelAt: () => "panel", state: () => ({ others: 1, right: 0, canMove: true }), run: async () => {} });
+    const tab = document.body.appendChild(document.createElement("div"));
+    tab.className = "dv-tab";
+    tab.setAttribute("role", "tab");
+    tab.tabIndex = 0;
+    const inner = tab.appendChild(document.createElement("div"));
+    inner.dataset.menuKind = kind;
+    inner.dataset.menuPlace = "tab";
+    if (kind === "file") inner.dataset.documentPath = "docs/a.md";
+    start();
+    tab.focus();
+    await press("F10", true);
+    expect(items().length).toBeGreaterThan(0);
+    await press("Escape");
+    expect(items()).toHaveLength(0);
+    expect(document.activeElement).toBe(tab);
+  });
+
+  it("Escape в выборе цвета возвращает фокус на строку дерева", async () => {
+    const row = document.body.appendChild(document.createElement("div"));
+    row.tabIndex = 0;
+    row.dataset.treeKind = "module";
+    start();
+    row.focus();
+    row.dispatchEvent(new CustomEvent("bars-tree-style", { bubbles: true, detail: { project: "C:/проект", docsRoot: "docs", path: "docs/features", element: row } }));
+    await settle();
+    expect(document.querySelector(".picker")!.contains(document.activeElement)).toBe(true);
+    await press("Escape");
+    expect(document.querySelector(".picker")).toBeNull();
+    expect(document.activeElement).toBe(row);
   });
 });

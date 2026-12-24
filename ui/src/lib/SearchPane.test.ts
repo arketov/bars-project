@@ -233,6 +233,15 @@ it("модель грузится: процент меняется в том ж�
   expect(document.activeElement).toBe(document.querySelector("textarea"));
 });
 
+it("на паузе баннер ожидания и экран первой индексации называют паузу", () => {
+  app.projects[0].modules = [{ name: "m", documents: 3 }];
+  const queue = [{ project: "C:/p", name: "Проект", kind: "files", priority: "watch", files: 2 }];
+  app.activity = { paused: true, running: null, queue, problems: [] } as unknown as typeof app.activity; flushSync();
+  expect(document.querySelector(".index-note b")!.textContent).toBe("Индексация на паузе · ждут 2 документа");
+  app.projects[0].modules = []; app.tree = buildTree([{ path: "docs/a.md", module: "", title: "А", chunks: 0 }], "docs"); flushSync();
+  expect(document.querySelector(".empty h1")!.textContent).toBe("Проект: первая индексация на паузе");
+});
+
 it("переиндексация не заменяет подпись области", () => {
   app.projects[0].state = "reindex_required"; flushSync();
   expect(document.querySelector(".scope")!.textContent).toContain("всём проекте");

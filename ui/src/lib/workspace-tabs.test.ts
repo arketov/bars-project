@@ -154,3 +154,9 @@ it("клавиша команды файла в копии worktree не дей�
   await press([...document.querySelectorAll<HTMLElement>('section.document[data-document-path="docs/a.md"]')].find(item => item !== section)!);
   expect(documentAction).toHaveBeenCalledWith(project.path, "docs/a.md", "path");
 });
+
+it("длинная пометка worktree во вкладке несёт полное имя подсказкой", async () => {
+  const wt = "feature-search-worktree-support";
+  app.viewer = { hit: { ...hit("docs/a.md"), wt }, title: "docs/a.md", text: "# копия", missing: false }; flushSync(); await settle();
+  expect(document.querySelector<HTMLElement>('[role="tab"] .tab-wt')!.title).toBe(`worktree · ${wt}`);
+});

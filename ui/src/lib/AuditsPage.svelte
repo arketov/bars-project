@@ -84,13 +84,14 @@
           <button class="ghost sm" onclick={() => (app.consentOpen = true)}>Переиндексировать…</button>
         </Banner>
       {:else if list.indexing}
-        <Banner kind="warn" title="Идёт индексация" text="Результат «Дублей» может быть неполным: такой запуск не заменяет прежний полный." />
+        <Banner kind="warn" title={app.activity?.paused ? "Индексация на паузе" : "Идёт индексация"} text="Результат «Дублей» может быть неполным: такой запуск не заменяет прежний полный." />
       {/if}
 
       {#each KINDS as kind (kind)}
         {@const audit = store.summary(kind)}
         {#if audit}
-          {@const note = stateNote(audit, list)}
+          {@const stateText = stateNote(audit, list)}
+          {@const note = app.activity?.paused ? stateText.replace(/^Идёт индексация/, "Индексация на паузе") : stateText}
           {@const page = store.findings[kind]}
           <article class="kind" aria-label={KIND_LABEL[kind]}>
             <header>

@@ -52,5 +52,5 @@
   b, small { display: block; overflow-wrap: anywhere; } b { font: var(--fs-sm) var(--mono); } small { font-size: var(--fs-sm); color: var(--muted); }
   .actions { display: flex; gap: 8px; justify-content: flex-end; }
   button { padding: 5px 12px; border: 1px solid var(--line); border-radius: var(--r-xs); background: transparent; color: var(--text); }
-  .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .danger { color: var(--danger, #b3261e); }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .danger { color: var(--bad); }
 </style>

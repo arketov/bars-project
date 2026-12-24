@@ -192,10 +192,17 @@ class Entries {
         return;
       }
       if (request.action === "trash") {
-        // Соседняя строка берётся, пока удаляемая ещё на экране.
+        // Соседняя строка берётся, пока удаляемая ещё на экране: сначала из той же папки, затем сама папка,
+        // чтобы повторный Delete не предлагал удалить соседнюю папку.
         const rows = mainRows(), from = rows.findIndex((item) => item.dataset.treeNode === node.path);
-        const next = rows.slice(from + 1).find((item) => !inside(item.dataset.treeNode!, node.path, node.kind === "file"));
-        this.returnPath = from < 0 ? null : (next ?? rows[from - 1])?.dataset.treeNode ?? null;
+        const parent = rowParent(node.path);
+        const sibling = (item: HTMLElement) => rowParent(item.dataset.treeNode!) === parent;
+        const near = rows.slice(from + 1).find(sibling) ?? rows.slice(0, from).reverse().find(sibling)
+          // Строка «.» без других файлов корня пропадёт вместе с удалённым.
+          ?? (parent === "." ? undefined : rows.find((item) => item.dataset.treeNode === parent))
+          ?? rows.slice(from + 1).find((item) => !inside(item.dataset.treeNode!, node.path, node.kind === "file"))
+          ?? rows[from - 1];
+        this.returnPath = from < 0 ? null : near?.dataset.treeNode ?? null;
       } else if ((request.action === "rename" || request.action === "move") && result.path) {
         const relative = relativeToDocs(result.path, request.docsRoot);
         this.returnPath = node.kind === "file" && !relative.includes("/") ? `./${relative}` : relative;
@@ -212,10 +219,10 @@ class Entries {
       app.selected = new Set([...app.selected].filter((path) => !!findNode(app.tree, path)));
       if (request.action === "newDoc" && result.status === "ok") {
         app.flash(`Документ создан: ${result.path}`);
-        await app.openDocument({ path: result.path, title: result.path, first_line: 0, last_line: 0 });
+        await app.openDocument({ path: result.path, title: result.path, first_line: 0, last_line: 0, focusEditor: true });
       } else if (request.action === "newDir" && result.status === "ok") {
         app.flash("Папка создана вместе с index.md");
-        await app.openDocument({ path: result.index_path ?? "", title: result.path, first_line: 0, last_line: 0 });
+        await app.openDocument({ path: result.index_path ?? "", title: result.path, first_line: 0, last_line: 0, focusEditor: true });
       } else if (result.status === "partial") {
         app.flash(result.failed ? "Перемещено; часть ссылок не обновлена. Список — в диалоге." : `Папка создана, а index.md нет: ${result.message}`, true);
       } else if (request.action === "trash") {
@@ -230,6 +237,11 @@ class Entries {
       this.busy = false;
     }
   }
+}
+
+/** Под какой строкой дерева стоит строка: файлы корня — под «.», модули — на верхнем уровне. */
+function rowParent(path: string): string {
+  return path.slice(0, Math.max(0, path.lastIndexOf("/")));
 }
 
 /** Отказ из-за незаписанных правок называет мешающие документы: они могут быть вне переименовываемого объекта. */

@@ -68,3 +68,15 @@ it('строка файла worktree: ни меню файла основног�
   row.focus(); send('Delete'); await settle(); expect(entries.request).toBeNull();
   send('F2'); await settle(); expect(entries.request).toBeNull();
 });
+
+it('под настройками Ctrl+W не закрывает скрытую вкладку документа', async () => {
+  const closeTab = () => window.dispatchEvent(new KeyboardEvent('keydown',{key:'ц',code:'KeyW',ctrlKey:true,bubbles:true,cancelable:true}));
+  const tab = () => document.querySelector('[data-workspace-panel="document:docs/Тема.md"]');
+  app.viewer={hit:{path:'docs/Тема.md',title:'Тема',first_line:0,last_line:0},title:'Тема',text:'# Тема',missing:false}; flushSync(); await settle();
+  app.openSettings(); flushSync(); await settle();
+  closeTab(); await settle(); await settle();
+  expect(tab()).not.toBeNull();
+  app.closeSettings(); flushSync(); await settle();
+  closeTab(); await settle(); await settle();
+  expect(tab()).toBeNull();
+});

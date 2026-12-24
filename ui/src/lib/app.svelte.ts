@@ -42,7 +42,7 @@ export interface ViewedDocument {
   missing: boolean;
 }
 
-export type DocumentReference = Pick<SearchHit, "path" | "title" | "first_line" | "last_line"> & { /** Документ вида worktree: имя worktree; без него — основной checkout. */ wt?: string; column?: number; length?: number; expectedRevision?: string; /** Открыт из выдачи или «В тексте»: только такой вкладке уместно «Обновить выдачу». */ fromSearch?: boolean; /** Слова и фразы запроса: «Открыть раздел» подсвечивает их в тексте раздела. */ terms?: { words: string[]; phrases: string[] } };
+export type DocumentReference = Pick<SearchHit, "path" | "title" | "first_line" | "last_line"> & { /** Документ вида worktree: имя worktree; без него — основной checkout. */ wt?: string; column?: number; length?: number; expectedRevision?: string; /** Открыт из выдачи или «В тексте»: только такой вкладке уместно «Обновить выдачу». */ fromSearch?: boolean; /** Слова и фразы запроса: «Открыть раздел» подсвечивает их в тексте раздела. */ terms?: { words: string[]; phrases: string[] }; /** После открытия перевести фокус на шапку вкладки, если он ещё не в ней (Ctrl+O); в раскладку не попадает. */ focus?: boolean; /** После чтения перевести фокус в редактор (только что созданный документ); в раскладку не попадает. */ focusEditor?: boolean };
 
 const PROJECT_KEY = "bars-project";
 const SCORES_KEY = "bars-search-scores";

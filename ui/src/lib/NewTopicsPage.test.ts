@@ -252,6 +252,26 @@ it("удаление просит подтверждения: фокус на «
   await settle();
   expect(invoke).toHaveBeenCalledWith("new_topics_delete", { project: project.path, id: 2, revision: 3 });
   expect(host.textContent).not.toContain("Вопрос 2");
+  // «Удалить…» исчезла вместе с темой: фокус на соседней строке, а не на body.
+  expect(document.activeElement).toBe(host.querySelector('[data-new-topic-id="1"]'));
+});
+
+it("после очистки списка фокус остаётся в его управлении", async () => {
+  const fallback = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (method, params) => {
+    if (method !== "new_topics_clear") return fallback(method, params);
+    topics = [];
+    return { accepted: true };
+  });
+  const host = show(NewTopicsPage);
+  await settle();
+  button(host, "Очистить список…")!.click();
+  flushSync();
+  button(document.querySelector("dialog")!, "Очистить")!.click();
+  await settle();
+  expect(host.querySelectorAll(".topic")).toHaveLength(0);
+  expect(host.querySelector(".pane.list")!.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).toBeInstanceOf(HTMLButtonElement);
 });
 
 it("«Проверить все» показывает N из M и позволяет остановиться", async () => {
@@ -332,13 +352,16 @@ it("Закрыть удаляет именно тему под правой кн
   const menu = show(ContextMenu);
   await settle();
   await app.topics.select(2);
-  const row = host.querySelector('[data-new-topic-id="1"]')!;
+  const row = host.querySelector<HTMLButtonElement>('[data-new-topic-id="1"]')!;
+  row.focus();
   row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   await settle();
   button(menu, "Закрыть")!.click();
   await settle();
   expect(invoke).toHaveBeenCalledWith("new_topics_delete", { project: project.path, id: 1, revision: 1 });
   expect(host.querySelector('[data-new-topic-id="1"]')).toBeNull();
+  // Строка с фокусом удалена: фокус на первой оставшейся теме, а не на body.
+  expect(document.activeElement).toBe(host.querySelector('[data-new-topic-id="2"]'));
   expect(app.topics.selectedId).toBe(2);
   expect(host.querySelector("dialog[open]")).toBeNull();
 });

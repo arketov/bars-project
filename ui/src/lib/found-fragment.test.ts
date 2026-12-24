@@ -7,7 +7,7 @@ import Editor from "./Editor.svelte";
 import WorkspaceDocument from "./WorkspaceDocument.svelte";
 import { editors } from "./editors.svelte";
 import { documentRead, documentWrite } from "./api";
-import type { DocumentReference } from "./app.svelte";
+import type { DocumentReference, ViewedDocument } from "./app.svelte";
 
 vi.mock("./api", async original => ({
   ...(await original<typeof import("./api")>()), inTauri: () => false,
@@ -161,4 +161,75 @@ it("обрезанные название и путь в шапке докуме
   const title = document.querySelector<HTMLElement>("header b")!;
   expect(title.title).toBe(title.textContent);
   expect(document.querySelector<HTMLElement>("header small")!.title).toBe("docs/a.md");
+});
+
+/** Монтирует документ так, как окно: ссылка меняется, а `initial` есть только при открытии. */
+async function mounted(reference: DocumentReference, opened: DocumentReference = reference) {
+  const hit = new SvelteMap<string, DocumentReference>([["hit", reference]]);
+  const initial = new SvelteMap<string, ViewedDocument | undefined>([["initial", { hit: opened, title: "Документ", text, missing: false }]]);
+  vi.mocked(documentRead).mockResolvedValue({ status: "ok", text, revision: "r1", eol: "lf", bom: false, size: text.length, read_only: null });
+  vi.mocked(documentWrite).mockResolvedValue({ status: "saved", revision: "r2" });
+  component = mount(WorkspaceDocument, { target: document.body, props: { project: "C:/fragment", get hit() { return hit.get("hit")!; }, get initial() { return initial.get("initial"); } } });
+  flushSync(); await settle(); await settle();
+  return {
+    /** Переименование и перенос: у ссылки меняется путь, открытия нет. */
+    async move(next: DocumentReference) { initial.set("initial", undefined); hit.set("hit", next); flushSync(); await settle(); await settle(); },
+    /** Новый переход к тому же документу. */
+    async open(next: DocumentReference) { initial.set("initial", { hit: next, title: "Документ", text, missing: false }); hit.set("hit", next); flushSync(); await settle(); },
+  };
+}
+
+it("переименование открытого документа оставляет редактор, буфер, отмену и не повторяет переход к отрывку", async () => {
+  const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 2, last_line: 3 };
+  const panel = await mounted(reference);
+  const node = document.querySelector(".cm-editor")!, editor = view(), buffer = editors.get("C:/fragment", "docs/a.md")!;
+  editor.dispatch({ changes: { from: editor.state.doc.length, insert: "!" }, selection: { anchor: editor.state.doc.length + 1 }, userEvent: "input.type" }); flushSync();
+  await buffer.save(); flushSync();
+  editors.movePaths("C:/fragment", "docs/a.md", "docs/b.md");
+  await panel.move({ ...reference, path: "docs/b.md" });
+  try {
+    expect(document.querySelector(".cm-editor")).toBe(node);
+    expect(editors.get("C:/fragment", "docs/b.md")).toBe(buffer);
+    expect(buffer.views).toBe(1);
+    expect(editors.get("C:/fragment", "docs/a.md")).toBeUndefined();
+    expect(editor.state.selection.main.head).toBe(text.length + 1);
+    expect(label()).toBeUndefined();
+    expect(undo(editor)).toBe(true); flushSync();
+    expect(buffer.text).toBe(text);
+    await buffer.save();
+    expect(vi.mocked(documentWrite).mock.calls.at(-1)?.slice(0, 3)).toEqual(["C:/fragment", "docs/b.md", text]);
+    // Обратное переименование в прежнее имя — тоже перенос, а не новое открытие.
+    editors.movePaths("C:/fragment", "docs/b.md", "docs/a.md");
+    await panel.move(reference);
+    expect(document.querySelector(".cm-editor")).toBe(node);
+    editors.movePaths("C:/fragment", "docs/a.md", "docs/b.md");
+    await panel.move({ ...reference, path: "docs/b.md" });
+    expect(document.querySelector(".cm-editor")).toBe(node);
+    expect(buffer.views).toBe(1);
+    // Новый переход по новому пути снова назначает отрывок.
+    await panel.open({ ...reference, path: "docs/b.md", first_line: 4, last_line: 4 });
+    expect(label()).toBe("строка 4 · найдено");
+  } finally { editors.discard(buffer); }
+});
+
+it("только что созданный документ получает фокус в редакторе, обычное открытие — нет", async () => {
+  const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 0, last_line: 0 };
+  await mounted(reference);
+  expect(document.activeElement?.closest(".cm-content")).toBeFalsy();
+  await unmount(component);
+  editors.discard(editors.get("C:/fragment", "docs/a.md")!); document.body.replaceChildren();
+  await mounted(reference, { ...reference, focusEditor: true });
+  expect(document.activeElement).toBe(document.querySelector(".cm-content"));
+});
+
+it("структура и кнопка «☷» лежат в области текста, плашка конфликта — над ней", async () => {
+  localStorage.removeItem("bars-editor-outline");
+  await mounted({ path: "docs/a.md", title: "Документ", first_line: 0, last_line: 0 });
+  editors.get("C:/fragment", "docs/a.md")!.status = "conflict"; flushSync();
+  const banner = document.querySelector(".banner")!;
+  expect(banner.closest(".editor-area")).toBeNull();
+  expect(document.querySelector(".outline")!.closest(".editor-area")).not.toBeNull();
+  document.querySelector<HTMLButtonElement>('[aria-label="Скрыть структуру"]')!.click(); flushSync();
+  expect(document.querySelector(".outline-open")!.closest(".editor-area")).not.toBeNull();
+  localStorage.removeItem("bars-editor-outline");
 });

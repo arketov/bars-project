@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { app } from "./app.svelte";
-  import { projectDot } from "./format";
+  import { projectDot, type DotInfo } from "./format";
   import { buildSwitcher, pathKey, topLevelProjects, type SwitcherRow } from "./projects";
   import type { ProjectInfo } from "./types";
   import Icon from "./Icon.svelte";
@@ -145,20 +145,29 @@
     event.stopPropagation();
   }
 
+  /** Точка и подпись проекта согласованы со строкой состояния: без связи снимок не подтверждает ничего, на паузе индексация не идёт. */
+  function indexDot(project: ProjectInfo): DotInfo & { still?: boolean } {
+    if (app.workerDown) return { cls: "off", text: "нет связи с воркером" };
+    const info = projectDot(project, app.progressOf(project.path), app.waitingOf(project.path), app.activity?.problems.find(p => p.project === project.path));
+    if (!app.activity?.paused) return info;
+    // Правка, сделанная на паузе, оставляет проект готовым, а его задание — в очереди: строка состояния называет паузу.
+    const held = app.activity.running?.project === project.path || app.waitingOf(project.path) > 0 || app.activity.queue.some(job => job.project === project.path);
+    if (held && info.cls === "ok") return { cls: "busy", still: true, text: "индексация на паузе" };
+    if (info.cls !== "busy") return info;
+    return { cls: "busy", still: true, text: info.text.replace(/^индексация( · ждёт$)?/, "индексация на паузе") };
+  }
+
   const shown = $derived(filterTree(app.tree, app.filter));
   const touched = $derived(touchedModules(app.selectionTree, app.selected));
-  const dot = $derived(
-    app.project
-      ? projectDot(app.project, app.progressOf(app.project.path), app.waitingOf(app.project.path), app.activity?.problems.find(p => p.project === app.project?.path))
-      : null,
-  );
+  const dot = $derived(app.project ? indexDot(app.project) : null);
   /** Пока список проектов ни разу не получен, «Нет проектов» было бы неправдой. */
   const listed = $derived(app.projectsLoaded || app.projects.length > 0);
   const unlisted = $derived(app.workerDown ? "Нет связи с воркером" : "Загрузка…");
   const hasTree = $derived(!!app.project && app.project.state !== "unavailable");
 
   async function pick(path: string) {
-    menuOpen = false;
+    // Только из меню: строка списка «Проекты» остаётся на месте и фокус не отдаёт.
+    closeMenu(menuOpen);
     if (path !== app.current) await app.select(path);
     if (app.current === path) app.openSearch();
   }
@@ -179,7 +188,7 @@
       }}
     >
       {#if app.project && dot}
-        <span class="dot {dot.cls}"></span>
+        <span class="dot {dot.cls}" class:still={dot.still}></span>
         <span class="pn"><b>{app.project.qualified_name ?? app.project.name}</b><small>{app.project.path}{app.project.docs_root === "." ? "" : `\\${app.project.docs_root}`}</small></span>
       {:else}
         <span class="dot off"></span>
@@ -204,7 +213,7 @@
         <div class="pscroll">
           {#each switcherRows as row (row.key)}
             {@const project = row.project}
-            {@const d = projectDot(project, app.progressOf(project.path), app.waitingOf(project.path), app.activity?.problems.find(p => p.project === project.path))}
+            {@const d = indexDot(project)}
             <!-- Клавиши строк обрабатывает меню целиком (onMenuKey) -->
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <div
@@ -233,7 +242,7 @@
               {:else if anyChevron}
                 <span class="chev none" aria-hidden="true"></span>
               {/if}
-              <span class="dot {d.cls}"></span>
+              <span class="dot {d.cls}" class:still={d.still}></span>
               <span class="pn"><b>{row.label}</b><small>{d.text}</small></span>
             </div>
           {/each}
@@ -310,7 +319,7 @@
     <div class="plist">
       <div class="plabel">Проекты</div>
       {#each topLevelProjects(app.projects) as project (project.path)}
-        {@const d = projectDot(project, app.progressOf(project.path), app.waitingOf(project.path), app.activity?.problems.find(p => p.project === project.path))}
+        {@const d = indexDot(project)}
         <div
           class="litem"
           data-project-path={project.path}
@@ -320,7 +329,7 @@
           onclick={() => pick(project.path)}
           onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void pick(project.path); } }}
         >
-          <span class="dot {d.cls}"></span>
+          <span class="dot {d.cls}" class:still={d.still}></span>
           <span class="pn"><b>{project.name}</b><small>{d.text}</small></span>
         </div>
       {:else}
@@ -348,6 +357,7 @@
   .proj { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel-2); transition: border-color var(--motion-base); }
   .proj:hover { border-color: var(--line-2); }
   .pn { flex: 1; min-width: 0; }
+  .dot.still { animation: none; }
   .pn b { display: block; font-size: var(--fs-base); font-weight: 600; }
   .pn small { display: block; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .proj :global(svg) { color: var(--faint); flex: none; }

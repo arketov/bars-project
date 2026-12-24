@@ -33,6 +33,8 @@
   let globalSearch: GlobalSearch, parking: HTMLDivElement, searchSurface: HTMLDivElement, navigationSurface: HTMLDivElement;
   let column: HTMLDivElement;
   let globalOpen = false;
+  /** Вкладка документа, который читали последним: на неё возвращает кнопка «Документы» узкого окна. */
+  let lastDocument = "";
   let palette: CommandPalette;
   let commands: ReturnType<typeof workspaceCommands> | undefined;
   let resizing = $state<{ id: string; width: number; height: number } | null>(null);
@@ -114,6 +116,35 @@
     documents = api.panels.filter(p => p.params?.kind === "document").map(p => ({ id: p.id, title: p.title ?? p.id }));
     if (!api.getPanel(foreground)) foreground = api.getPanel("search") ? "search" : api.panels[0]?.id ?? "";
     models.forEach((model, id) => { model.foreground = id === foreground; });
+    watchStrips();
+  }
+  // Полосы вкладок: активная вкладка и ширина полосы, при которых её в последний раз показывали.
+  const strips = new Map<HTMLElement, { tab: HTMLElement | null; width: number }>();
+  let stripObserver: ResizeObserver | undefined;
+  // Счётчик скрытых вкладок появляется уже после прокрутки Dockview и сужает полосу, а после восстановления
+  // раскладки полоса стоит в начале: в обоих случаях активная вкладка оставалась бы за краем.
+  function revealActiveTab(list: HTMLElement) {
+    const tab = list.querySelector<HTMLElement>(".dv-active-tab"), width = list.clientWidth, last = strips.get(list);
+    if (!tab || !width || !last) return;
+    const same = last.tab === tab;
+    // Число в счётчике меняется при ручной прокрутке: колебание на пару пикселей прокрутку не трогает.
+    if (same && Math.abs(width - last.width) < 8) return;
+    strips.set(list, { tab, width });
+    const left = tab.offsetLeft, right = left + tab.offsetWidth;
+    // Вкладку, от которой пользователь отлистал полосу целиком, изменение ширины не возвращает.
+    if (same && (right <= list.scrollLeft || left >= list.scrollLeft + width)) return;
+    if (right > list.scrollLeft + width) list.scrollLeft = right - width;
+    if (left < list.scrollLeft) list.scrollLeft = left;
+  }
+  function watchStrips() {
+    if (!stripObserver) return;
+    for (const list of strips.keys()) if (!list.isConnected) { stripObserver.unobserve(list); strips.delete(list); }
+    for (const list of host.querySelectorAll<HTMLElement>(".dv-tabs-container")) {
+      const entry = strips.get(list);
+      if (!entry) { strips.set(list, { tab: null, width: 0 }); stripObserver.observe(list); }
+      // Переключение вкладки ширину полосы не меняет и наблюдателя не будит: новая вкладка запоминается здесь.
+      else if (entry.width && Math.abs(list.clientWidth - entry.width) < 8) entry.tab = list.querySelector<HTMLElement>(".dv-active-tab");
+    }
   }
   function persist() {
     if (restoring || !api) return;
@@ -145,6 +176,7 @@
       api.getPanel("settings")?.api.close(); // вкладка настроек из прежних раскладок
       zones.normalize(); zones.size();
       restoring = false; active = api.activePanel?.id ?? "";
+      lastDocument = [api.activePanel, zones.group("right")?.activePanel].find(p => p?.params?.kind === "document")?.id ?? "";
       showInTree(api.activePanel);
     }
     persist();
@@ -168,6 +200,24 @@
     else if (kind === "audits") app.openAudits();
     else if (kind === "settings") app.openSettings();
     else open(kind);
+  }
+  // Пункт меню исчезает вместе с меню: фокус сначала уходит на «Панели», оттуда — в открытую панель.
+  // Настройки — отдельный экран: при закрытии он вернёт фокус на эту кнопку.
+  function pick(kind: Exclude<PanelKind, "document">) {
+    menuButton.focus();
+    navigate(kind);
+    if (kind !== "settings") void tick().then(() => commands?.focus(kind));
+  }
+  /** Служебную вкладку закрывает кнопка внутри неё: фокус переходит на активную вкладку прежней группы, а не на body. */
+  function closeService(kind: "topics" | "audits") {
+    const panel = api.getPanel(kind);
+    if (!panel) return;
+    const group = panel.group;
+    panel.api.close();
+    void tick().then(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      (api.groups.includes(group) ? group : api.activeGroup)?.element.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    });
   }
   function documentPanel(doc: ViewedDocument) {
     if (!current) return;
@@ -194,6 +244,7 @@
     return panel;
   }
   async function reset() {
+    if (menu) menuButton.focus();
     menu = false;
     const project = current;
     if (project && !(await confirmProjectLeave(project))) return;
@@ -205,6 +256,7 @@
     const target = api.panels.find(p => p.group !== panel?.group) ?? api.panels.find(p => p !== panel);
     if (panel && target) panel.api.moveTo({ group: target.group, position });
     menu = false;
+    menuButton.focus();
   }
   // Реактивный мост старых действий в панели. Сами панели не зависят от app.view.
   $effect(() => {
@@ -227,13 +279,16 @@
   });
   $effect(() => { const doc = app.viewer; if (ready && doc) untrack(() => {
     presented = doc;
-    // Открытие из выдачи убирает нажатую кнопку из виду: фокус получает заголовок документа.
-    const focus = globalOpen || !!doc.hit.fromSearch;
+    // Открытие из выдачи или по `Ctrl+O` убирает из виду элемент с фокусом: фокус получает заголовок документа.
+    const focus = globalOpen || !!doc.hit.fromSearch || !!doc.hit.focus;
     if (globalOpen) globalSearch.close(false);
     const panel = documentPanel(doc);
     if (focus) void tick().then(() => {
+      const content = panel?.view.content.element;
+      // Повторный выбор открытого документа: фокус уже внутри его вкладки и остаётся на месте.
+      if (content?.contains(document.activeElement)) return;
       // Заголовок ищется в своей вкладке: путь не различает основной checkout и копию worktree.
-      const target = panel?.view.content.element.querySelector<HTMLElement>('section[data-document-path] > header');
+      const target = content?.querySelector<HTMLElement>('section[data-document-path] > header');
       if (!target) return;
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
@@ -241,8 +296,8 @@
       if (document.activeElement !== target) requestAnimationFrame(() => target.focus({ preventScroll: true }));
     });
   }); });
-  $effect(() => { const version = app.topicsVersion; if (ready) untrack(() => { if (version !== previousTopics) { previousTopics = version; if (app.topicsOpen) open("topics"); else api.getPanel("topics")?.api.close(); } }); });
-  $effect(() => { const version = app.auditsVersion; if (ready) untrack(() => { if (version !== previousAudits) { previousAudits = version; if (app.auditsOpen) open("audits"); else api.getPanel("audits")?.api.close(); } }); });
+  $effect(() => { const version = app.topicsVersion; if (ready) untrack(() => { if (version !== previousTopics) { previousTopics = version; if (app.topicsOpen) open("topics"); else closeService("topics"); } }); });
+  $effect(() => { const version = app.auditsVersion; if (ready) untrack(() => { if (version !== previousAudits) { previousAudits = version; if (app.auditsOpen) open("audits"); else closeService("audits"); } }); });
   $effect(() => { const mode = theme.mode; if (ready) api.updateOptions({ theme: mode === "dark" ? themeDark : themeLight }); });
   $effect(() => { if (app.consentOpen || app.deletingProject) untrack(() => globalSearch?.close(false)); });
   $effect(() => { if (ready && app.models && !keybindings.available) untrack(() => { void keybindings.load(); }); });
@@ -301,6 +356,7 @@
             tab.element.dataset.worktree = tabView.wt;
             const mark = document.createElement("span");
             mark.className = "tab-wt"; mark.textContent = `worktree · ${tabView.wt}`;
+            mark.title = mark.textContent; // длинное имя обрезается многоточием
             tab.element.prepend(mark);
           }
           // Меню файла (перенос, удаление, граф) работает по дереву основного checkout: у вкладки worktree оно служебное.
@@ -337,7 +393,18 @@
     restore(app.current);
     placeSurfaces();
     foreground = api.activePanel?.id ?? "search";
+    stripObserver = new ResizeObserver(entries => { for (const entry of entries) revealActiveTab(entry.target as HTMLElement); });
     refreshPanels();
+    // Изменение размера окна не даёт события раскладки: без этого правая зона растёт пропорционально
+    // и возвращается к запомненной ширине скачком при следующем открытии документа.
+    const hostObserver = new ResizeObserver(([entry]) => {
+      const width = Math.round(entry.contentRect.width), height = Math.round(entry.contentRect.height);
+      if (!width || !height) return; // скрытое окно
+      api.layout(width, height);
+      zones.size();
+      persist();
+    });
+    hostObserver.observe(host);
     let normalizing = false;
     const stopMoved = moved.subscribe(event => {
       if (event.project !== current) return;
@@ -370,13 +437,14 @@
       active = panel?.id ?? "";
       if (panel) foreground = panel.id;
       if (!restoring) zones.activate();
+      if (panel?.params?.kind === "document") lastDocument = panel.id;
       // Мини-граф показывает локальный граф активного документа; вкладка поиска или графа его не сбрасывает.
       showInTree(panel);
       refreshPanels();
     })];
     ready = true;
     void tick().then(() => { if (!disposed) commands = workspaceCommands({ api, host, open: navigate, search: () => globalSearch.open(), reset, palette, resize: resizeGroup }); });
-    return () => { disposed = true; stopMoved(); stopTrashed(); stopKeys?.(); stopFlush?.(); commands?.dispose(); palette.close(false); globalSearch.close(false); ready = false; persist(); subscriptions.forEach(s => s.dispose()); api.dispose(); app.indexingOpen = false; };
+    return () => { disposed = true; hostObserver.disconnect(); stripObserver?.disconnect(); stripObserver = undefined; strips.clear(); stopMoved(); stopTrashed(); stopKeys?.(); stopFlush?.(); commands?.dispose(); palette.close(false); globalSearch.close(false); ready = false; persist(); subscriptions.forEach(s => s.dispose()); api.dispose(); app.indexingOpen = false; };
   });
 </script>
 
@@ -402,10 +470,10 @@
     <div class="workspace-brand"><span class="logo">b</span><b>bars</b></div>
     <button class:active={active === "search"} onclick={() => { app.openSearch(); open("search"); }}>Поиск</button>
     <button class:active={active === "graph"} onclick={() => open("graph")}>Граф</button>
-    {#if documents.length}<button class="narrow-documents" onclick={() => api.getPanel(documents.at(-1)!.id)?.api.setActive()}>Документы</button>{/if}
+    {#if documents.length}<button class="narrow-documents" onclick={() => (api.getPanel(lastDocument) ?? api.getPanel(documents.at(-1)!.id))?.api.setActive()}>Документы</button>{/if}
     <div class="panels-menu" bind:this={menuBox}><button bind:this={menuButton} aria-expanded={menu} onclick={() => menu = !menu}>Панели ▾</button>
       {#if menu}<div class="menu">
-        {#each Object.entries(panelTitles) as [kind, title]}<button onclick={() => navigate(kind as Exclude<PanelKind, "document">)}>{title}</button>{/each}
+        {#each Object.entries(panelTitles) as [kind, title]}<button onclick={() => pick(kind as Exclude<PanelKind, "document">)}>{title}</button>{/each}
         <hr />
         <button onclick={() => move("left")}>Активную панель влево</button><button onclick={() => move("right")}>Активную панель вправо</button>
         <button onclick={() => move("top")}>Активную панель вверх</button><button onclick={() => move("bottom")}>Активную панель вниз</button>
@@ -466,7 +534,7 @@
   .dock { flex: 1; min-height: 0; min-width: 0; }
   .panels-menu { position: relative; } .menu { position: absolute; top: 24px; left: 0; z-index: 50; min-width: 190px; padding: 5px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); box-shadow: var(--shadow); }
   .menu button { display: block; width: 100%; padding: 4px 8px; text-align: left; font-style: normal; } .menu button:hover { background: var(--accent-soft); }
-  .dock :global(.tab-wt) { flex: none; margin-right: 6px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 16px; font-style: normal; align-self: center; }
+  .dock :global(.tab-wt) { flex: none; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 6px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 16px; font-style: normal; align-self: center; }
   .dock :global(.tab-color) { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-right: 6px; align-self: center; }
   .dock :global(.dockview-theme-light), .dock :global(.dockview-theme-dark) {
     --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: var(--panel-2);
@@ -478,6 +546,8 @@
     --dv-tab-font-size: var(--fs-sm); --dv-drag-over-background-color: var(--accent-soft); --dv-drag-over-border-color: var(--accent);
   }
   .dock :global(.dv-tab) { font-style: italic; }
+  /* Список скрытых вкладок лежит поверх документа: без рамки и тени он сливается с ним. */
+  .dock :global(.dv-tabs-overflow-container) { border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); }
   /* Превью переноса: размер справа равен будущей зоне, подпись — место открытия (Т-43). */
   .dock :global(.dv-drop-target-selection.dv-drop-target-right) { left: auto !important; right: 0; width: var(--zone-preview, 50%) !important; }
   .dock :global(.dv-drop-target-selection)::after { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent-text); font-size: var(--fs-sm); font-style: italic; pointer-events: none; }
@@ -491,5 +561,7 @@
     .narrow-documents { display: inline-block; }
     .dock :global(.dv-render-overlay:has(.workspace-content)) { left: 0 !important; top: 28px !important; width: 100% !important; height: calc(100% - 28px) !important; z-index: 10; background: var(--bg); }
     .dock :global(.dv-render-overlay:has(.workspace-content[data-foreground="false"])) { display: none !important; }
+    /* Разделители групп лежат выше наложенной панели: перетаскивание по тексту двигало бы скрытую границу. */
+    .dock :global(.dv-sash) { pointer-events: none; }
   }
 </style>

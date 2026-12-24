@@ -924,6 +924,17 @@
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (arrows[event.key]) {
       event.preventDefault();
+      // При выборе второй вершины пути стрелки только переносят выбор: select() сразу строил бы путь, подтверждает Enter.
+      if (pathView && pathView.to === null) {
+        const next = neighbourInDirection(selected?.type === "node" ? selected.index : pathView.from, ...arrows[event.key]);
+        if (next !== null) {
+          pendingFocus = null;
+          selected = { type: "node", index: next };
+          schedule();
+        }
+        event.stopPropagation();
+        return;
+      }
       if (selected?.type !== "node") {
         const first = [...(layout?.nodes ?? [])].sort((x, y) => y.degree - x.degree)[0];
         if (first) select({ type: "node", index: first.index });
@@ -944,6 +955,8 @@
       event.preventDefault();
       goGeneral();
     }
+    else if (event.code === "KeyO" && selected?.type === "node" && selectedNode?.kind !== "query") openSource(selected.index, undefined, !mini);
+    else if (event.key === "Enter" && pathView && pathView.to === null && selected?.type === "node") pickPathEnd(selected.index);
     else if (event.key === "Enter" && selected?.type === "node") void toggleExpand(selected.index);
     else if (event.key === " " && selected?.type === "node") {
       event.preventDefault();
@@ -992,6 +1005,21 @@
   }
 
   const focusFirst = (element: HTMLElement) => { element.querySelector("button")?.focus(); };
+  /** Меню «Анализ»: стрелки, Home и End ходят по пунктам; Tab закрывает меню и уходит дальше от его кнопки. */
+  function menuKeys(event: KeyboardEvent) {
+    if (event.key === "Tab") {
+      analysisButton?.focus();
+      popover = null;
+      return;
+    }
+    const items = [...(event.currentTarget as HTMLElement).querySelectorAll("button")];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const to: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at > 0 ? at - 1 : items.length - 1, Home: 0, End: items.length - 1 };
+    if (!(event.key in to)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    items[to[event.key] % items.length]?.focus();
+  }
   /** Легенда берёт фокус только при открытии: после «списка» она монтируется заново, а фокус остаётся на кнопке вида. */
   let focusLegend = false;
   const focusOpenedLegend = (element: HTMLElement) => { if (focusLegend) focusFirst(element); focusLegend = false; };
@@ -1039,7 +1067,7 @@
     return {
       "graph.find": full(find),
       "graph.more": full(() => nextPortion()?.(), () => (nextPortion() ? undefined : "Больше показывать нечего")),
-      "graph.source": map(() => openSource(picked()!), node),
+      "graph.source": map(() => openSource(picked()!, undefined, !mini), node),
       "graph.inspect": full(() => { const panel = host.querySelector<HTMLElement>(".inspector"); if (panel) { panel.tabIndex = -1; panel.focus(); } }, () => (selected || sem ? undefined : "Выберите узел или связь")),
       "graph.expand": full(() => void toggleExpand(picked()!), () => (!query && !localView && selectedNode?.kind === "document" && selectedNode.chunks && !expanded[picked()!] ? undefined : "Выберите свёрнутый документ с разделами на общей карте")),
       "graph.collapse": full(() => void toggleExpand(expandedOwner()!), () => (!query && !localView && expandedOwner() !== null ? undefined : "Выберите раскрытый документ")),
@@ -1137,6 +1165,8 @@
     notice = "";
     pathView.to = index;
     pathView.index = 0;
+    // Выбор, перенесённый стрелками, возвращается к началу пути — как при выборе щелчком.
+    selected = { type: "node", index: pathView.from };
     schedule();
   }
 
@@ -1468,14 +1498,16 @@
   }
 
   /** Открывает источник: документ целиком, диапазон чанка или строку, где стоит ссылка. */
-  function openSource(index: number, line?: number) {
+  function openSource(index: number, line?: number, focus?: boolean) {
     const n = slice.nodes[index];
     const result = query?.results.find(r => r.node === index);
     if (result?.status === "deleted_since_search" || result?.status === "unavailable") return;
-    if (result?.status === "changed_since_search") { void app.openDocument({ path: n.path, title: n.label, first_line: 0, last_line: 0, expectedRevision: n.revision }); return; }
+    // Документ может закрыть собой карту: по просьбе вызывающего фокус получает его заголовок.
+    const focused = focus ? { focus } : {};
+    if (result?.status === "changed_since_search") { void app.openDocument({ path: n.path, title: n.label, first_line: 0, last_line: 0, expectedRevision: n.revision, ...focused }); return; }
     const first = line ?? (n.kind === "chunk" ? n.firstLine : 0);
     const last = line ?? (n.kind === "chunk" ? n.lastLine : 0);
-    void app.openDocument({ path: n.path, title: n.kind === "chunk" ? label(n.owner) : n.label, first_line: first, last_line: last, expectedRevision: slice.nodes[n.owner]?.revision });
+    void app.openDocument({ path: n.path, title: n.kind === "chunk" ? label(n.owner) : n.label, first_line: first, last_line: last, expectedRevision: slice.nodes[n.owner]?.revision, ...focused });
   }
 
   /** Из мини-графа: полный граф вкладкой, в нём — тот же узел выбранным. */
@@ -2404,7 +2436,7 @@
       <section class="pop full" aria-label="Настройки графа">{@render forcesForm()}</section>
     {/if}
     {#if popover === "analysis" && !mini}
-      <div class="pop menu" role="menu" aria-label="Анализ" tabindex="-1" use:focusFirst>
+      <div class="pop menu" role="menu" aria-label="Анализ" tabindex="-1" use:focusFirst onkeydown={menuKeys}>
         <button role="menuitem" data-analysis="context" onclick={() => { analysisButton?.focus(); openContext(marks.size > 0); }}>Контекст задачи<small>источники по ролям под задачу</small></button>
         <button role="menuitem" data-analysis="topics" onclick={() => { analysisButton?.focus(); openTopics(); }}>Обзор тем<small>темы проекта и их представители</small></button>
         <button role="menuitem" data-analysis="audit" onclick={() => { analysisButton?.focus(); openAudit(); }}>Аудит связей<small>изоляты, неразрешённые ссылки, кандидаты</small></button>
@@ -2642,7 +2674,7 @@
           {#if found}
             <p class="origin">{SOURCE_TEXT[found.status]} · {found.channel === "related" ? "Связанный источник без оценки запроса" : `Результат поиска №${found.rank}`}{found.score !== null ? ` · ${uiLabel("score", found.kind).text} ${found.score.toFixed(2)}` : ""}. Совпавших фрагментов: {found.fragments.length}.</p>
             <ul class="conns">
-              {#each found.fragments as f, i (i)}<li><span class="name" title={f.heading}>{f.heading || "без заголовка"}</span><small>строки {f.first}–{f.last} · {f.score === null ? "оценки нет" : f.score.toFixed(2)}</small></li>{/each}
+              {#each found.fragments as f, i (i)}<li class="frag"><span class="name" title={f.heading}>{f.heading || "без заголовка"}</span><small>строки {f.first}–{f.last} · {f.score === null ? "оценки нет" : f.score.toFixed(2)}</small></li>{/each}
             </ul>
           {/if}
         {/if}
@@ -2701,7 +2733,8 @@
           <dl>
             <dt>Стрелки</dt><dd>Выбрать соседний узел</dd>
             <dt>M</dt><dd>Следующий режим связей</dd>
-            <dt>Enter</dt><dd>Раскрыть разделы документа</dd>
+            <dt>Enter</dt><dd>Раскрыть разделы документа; в «Путь до…» — выбрать второй документ</dd>
+            <dt>O</dt><dd>Открыть источник выбранного</dd>
             <dt>Пробел</dt><dd>Закрепить или открепить</dd>
             <dt>F</dt><dd>Вписать карту</dd>
             <dt>Esc</dt><dd>Снять выбор</dd>
@@ -2751,6 +2784,8 @@
   .qplate.dashed { border-style: dashed; }
   .qplate button { white-space: nowrap; }
   .qplate .qt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* В мини-графе плашка стоит под панелью кнопок: иначе панель закрывает её ссылку. */
+  .pg.mini .qplate { top: 32px; max-width: calc(100% - 12px); }
   .qnote { position: absolute; right: 8px; bottom: 28px; max-width: min(360px, calc(100% - 16px)); max-height: 50%; overflow: auto; margin: 0; padding: 4px 8px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--panel); box-shadow: var(--shadow); font-size: var(--fs-sm); user-select: text; z-index: 3; }
   .qnote.wait { pointer-events: none; }
   .banner .more { border: 1px solid var(--line-2); background: var(--panel); border-radius: var(--r-xs); padding: 1px 8px; font-size: var(--fs-sm); }
@@ -2861,6 +2896,8 @@
   .conns button:hover, .list li button:hover { background: var(--panel-2); }
   .conns .name, .list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .conns small, .list small { color: var(--muted); font-size: var(--fs-xs); }
+  .conns li.frag { display: flex; flex-direction: column; gap: 1px; padding: 2px 4px; }
+  .conns li.frag .name { flex: none; }
   .origin { margin: 4px 0; line-height: 1.45; }
   table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: var(--fs-sm); }
   th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 6px 2px 0; }

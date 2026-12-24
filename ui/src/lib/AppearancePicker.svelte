@@ -12,6 +12,7 @@
 
   let box = $state<HTMLDivElement>();
   let at = $state({ left: 0, top: 0 });
+  let previous: HTMLElement | null = null;
   const entry = $derived((kind === "folder" ? appearance.data.folders : appearance.data.documents)[path]);
   const color = $derived(validColor(entry?.color));
   const icon = $derived(validIcon(entry?.icon));
@@ -22,7 +23,13 @@
   }
 
   function arrows(event: KeyboardEvent) {
-    if (event.key === "Escape") { event.preventDefault(); onclose(); return; }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onclose();
+      // Только клавишей: щелчок мимо и уход из окна фокус не переносят.
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      return;
+    }
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) || !(event.target instanceof HTMLElement)) return;
     const group = event.target.closest<HTMLElement>("[data-grid]");
     if (!group) return;
@@ -34,6 +41,7 @@
   }
 
   onMount(() => {
+    previous = document.activeElement as HTMLElement | null;
     const width = box?.offsetWidth ?? 0, height = box?.offsetHeight ?? 0;
     at = { left: Math.max(4, Math.min(x, innerWidth - width - 4)), top: Math.max(4, Math.min(y, innerHeight - height - 4)) };
     box?.querySelector<HTMLButtonElement>("button[aria-pressed='true'], button")?.focus({ preventScroll: true });

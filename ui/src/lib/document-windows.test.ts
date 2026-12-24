@@ -149,7 +149,7 @@ it("Ctrl+O (в русской раскладке тоже) открывает в
   const query = modal.querySelector<HTMLInputElement>("input")!;
   query.value = "бет"; query.dispatchEvent(new Event("input", { bubbles: true })); flushSync();
   query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); flushSync(); await settle();
-  expect(open).toHaveBeenCalledWith({ path: "docs/manual/b.md", title: "Бета", first_line: 0, last_line: 0 });
+  expect(open).toHaveBeenCalledWith({ path: "docs/manual/b.md", title: "Бета", first_line: 0, last_line: 0, focus: true });
   open.mockRestore();
 });
 

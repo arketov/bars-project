@@ -135,6 +135,14 @@
 
   const savedModel = $derived(settings.saved?.embed.model);
 
+  async function retryLoad(button: HTMLButtonElement) {
+    await settings.load();
+    await tick();
+    // На время чтения кнопка выключена, а после удачи исчезает вместе с баннером: фокус не оставляем на body.
+    if (document.activeElement !== document.body) return;
+    (button.isConnected ? button : document.querySelector<HTMLElement>(".nav button.on"))?.focus();
+  }
+
   async function copy(text: string, what: string) {
     await copyText(text);
     app.flash(`${what} скопировано`);
@@ -171,7 +179,7 @@
   <main>
     <div class="page" class:analysis={tab === "mcp-statistics"} bind:this={page}>
       {#if settings.loadError}
-        <div class="banner bad"><span class="ic"><Icon name="error" size={18} width={2} /></span><div class="bt"><b>Настройки не прочитаны</b><span>{settings.loadError}</span></div></div>
+        <div class="banner bad"><span class="ic"><Icon name="error" size={18} width={2} /></span><div class="bt"><b>Настройки не прочитаны</b><span>{settings.loadError}</span></div><div class="acts"><button class="ghost sm" disabled={settings.loading} onclick={(event) => retryLoad(event.currentTarget)}>Повторить</button></div></div>
       {/if}
       {#each settings.warnings as warning (warning)}
         <div class="note warn"><Icon name="warn" size={16} /><span>{warning}</span></div>
@@ -469,7 +477,7 @@
 {#if tab !== "look" && tab !== "system" && tab !== "logs"}
   {#if tab !== "keybindings"}<div class="savebar" class:embedded>
     <span class="grow">
-      {#if errorTab}<button class="errlink" onclick={showError}>Ошибка на вкладке «{errorTab[1]}» — показать</button>{:else if hasErrors}Есть ошибки в значениях — исправьте их, чтобы сохранить{:else if settings.dirty}Изменения не сохранены{:else}Настройки сохранены в <span class="mono">{settings.file}</span>{/if}
+      {#if errorTab}<button class="errlink" onclick={showError}>Ошибка на вкладке «{errorTab[1]}» — показать</button>{:else if hasErrors}Есть ошибки в значениях — исправьте их, чтобы сохранить{:else if settings.dirty}Изменения не сохранены{:else if !settings.loadError && settings.file}Настройки сохранены в <span class="mono">{settings.file}</span>{/if}
     </span>
     <button class="ghost" disabled={!settings.dirty || settings.saving || settings.loading} onclick={() => settings.reset()}>Отменить</button>
     <button class="btn" disabled={!settings.dirty || hasErrors || settings.saving || settings.loading || !!settings.loadError} onclick={() => settings.save()}>{settings.saving ? "Сохраняю…" : "Сохранить"}</button>
@@ -526,7 +534,8 @@
   .nav button.on { background: var(--accent-soft); color: var(--accent-text); }
   .nav button .badge { margin-left: auto; }
   .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  main { overflow-y: auto; min-height: 0; }
+  /* Прокрутка к фокусу не прячет элемент под полосой «Отменить / Сохранить». */
+  main { overflow-y: auto; min-height: 0; scroll-padding-bottom: 72px; }
   .page { max-width: 760px; margin: 0 auto; padding: 28px 32px 110px; }
   .page.analysis { max-width: 1400px; }
   .page h1 { font-size: var(--fs-2xl); margin: 0 0 4px; }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import KeybindingsPage from './KeybindingsPage.svelte';
 import { keybindings } from './keybindings.svelte';
 import type { Overrides } from './keybindings';
@@ -25,6 +25,17 @@ it('конфликт блокирует запись; явная замена м
   expect(save).toHaveBeenCalledWith({'search.open':null,'settings.open':{code:'KeyF',modifiers:['Control','Shift']}},0,null);
   expect(document.body.textContent).toContain('Нет доступа к файлу');expect(row('Настройки').textContent).toContain('Ctrl+Shift+F');
   button(document,'Отменить / загрузить актуальные').click();flushSync();expect(row('Настройки').textContent).toContain('Ctrl+,');
+});
+it('после записи фокус на «Принять», при конфликте — на «Отмене» внутри диалога', async()=>{
+  component=mount(KeybindingsPage,{target:document.body});flushSync();
+  button(row('Настройки'),'Назначить').click();flushSync();
+  const dialog=document.querySelector<HTMLDialogElement>('[aria-label="Запись сочетания"]')!;
+  const press=async(code:string)=>{dialog.dispatchEvent(new KeyboardEvent('keydown',{code,ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));await tick();await tick();flushSync();};
+  await press('KeyU');
+  expect(document.activeElement).toBe(button(dialog,'Принять'));
+  await press('KeyF');
+  expect(button(dialog,'Принять').disabled).toBe(true);
+  expect(document.activeElement).toBe(button(dialog,'Отмена'));
 });
 it('сохранение включает неизвестный ID; новая ревизия не затирает открытый черновик', async()=>{
   keybindings.snapshot.profile.platforms.windows={'future.unknown':null};

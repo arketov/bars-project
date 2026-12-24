@@ -29,7 +29,7 @@
   --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
 }
 
-:root { --radius: 12px; --mono: "Cascadia Mono", "SF Mono", Consolas, monospace; }
+:root { --radius: 12px; --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif; --mono: "Cascadia Mono", "SF Mono", Consolas, monospace; }
 /* Шкалы кеглей и скруглений (docs/features/window/visual-scale.md) */
 :root { --fs-xs: 11px; --fs-sm: 12px; --fs-base: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 22px; }
 :root { --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-xl: 16px; --r-pill: 999px; }
@@ -40,7 +40,7 @@ html, body { height: 100%; margin: 0; }
 html { overflow: hidden; }
 body {
   background: var(--bg); color: var(--text);
-  font: var(--fs-md)/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+  font: var(--fs-md)/1.5 var(--sans);
   -webkit-font-smoothing: antialiased; overflow: hidden;
 }
 button, input, textarea, select { font: inherit; color: inherit; }

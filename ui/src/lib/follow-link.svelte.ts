@@ -66,7 +66,7 @@ class FollowLink {
       this.pending = null;
       if (app.current && app.current !== request.project) return;
       if (request.wt) await app.loadWorktreeTree(request.wt); else await app.loadTree();
-      await app.openDocument({path:result.path,title:result.path.split("/").pop() ?? result.path,first_line:0,last_line:0, ...(request.wt ? { wt: request.wt } : {})});
+      await app.openDocument({path:result.path,title:result.path.split("/").pop() ?? result.path,first_line:0,last_line:0, focusEditor: true, ...(request.wt ? { wt: request.wt } : {})});
     } catch (error) { this.error = String(error); }
     finally { this.busy = false; }
   }

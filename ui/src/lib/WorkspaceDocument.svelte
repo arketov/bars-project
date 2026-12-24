@@ -36,12 +36,27 @@
   let body = $state<HTMLDivElement>();
   let editor = $state<ReturnType<typeof Editor>>();
   let buffer = $state<EditorBuffer | null>(null);
+  // Отрывок, к которому ведёт ссылка на документ. При переименовании и переносе в ней меняется только путь,
+  // а буфер уже переехал: отрывок остаётся прежним объектом, и подсветка с прокруткой не срабатывают заново.
+  let passage = $state.raw(untrack(() => hit));
+  let passagePath = untrack(() => hit.path);
+  /** Путь, на который последнее изменение ссылки перенесло документ; пусто — это было открытие. */
+  let movedTo = "";
+  $effect.pre(() => {
+    const next = hit;
+    untrack(() => {
+      const renamed = next.path !== passagePath && buffer?.path === next.path;
+      passagePath = next.path;
+      movedTo = renamed ? next.path : "";
+      if (!renamed) passage = next;
+    });
+  });
   const text = $derived(buffer?.text ?? doc?.text ?? "");
   let found = $state.raw<{ reference: DocumentReference; text: string } | null>(null);
   // Диапазон относится к версии текста при переходе; после правки не оживает при смене режима или отмене.
-  $effect(() => { const reference = hit, current = doc; found = current ? { reference, text: untrack(() => text) } : null; });
+  $effect(() => { const reference = passage, current = doc; found = current ? { reference, text: untrack(() => text) } : null; });
   $effect(() => { if (found && text !== found.text) found = null; });
-  const range = $derived(found && found.reference === hit && hit.first_line > 0 ? { first: hit.first_line, last: hit.last_line, column: hit.column, length: hit.length } : null);
+  const range = $derived(found && found.reference === passage && passage.first_line > 0 ? { first: passage.first_line, last: passage.last_line, column: passage.column, length: passage.length } : null);
   const html = $derived(doc && !source ? renderDocument(text, range ?? undefined) : "");
   const headings = $derived(documentHeadings(text));
   const status = $derived(buffer ? statusLabel(buffer) : "");
@@ -84,18 +99,27 @@
   $effect(() => {
     const current = doc, path = hit.path, root = project;
     if (!current || current.missing) { buffer = null; return; }
-    const attached = editors.attach(root, path, current.text);
+    const seed = current.text;
+    // Сверка с диском внутри attach читает состояние буфера: эффект от него зависеть не должен.
+    const attached = untrack(() => editors.attach(root, path, seed));
     buffer = attached;
-    return () => { editors.detach(attached); };
+    // Переименованный буфер (путь у него уже новый) отцепляется после нового attach: иначе чистый удалится в промежутке.
+    return () => { if (attached.path === path) editors.detach(attached); else queueMicrotask(() => editors.detach(attached)); };
   });
+  /** Название переименованного документа: `doc` при этом не заменяется, чтобы редактор не создавался заново. */
+  let renamedTitle = $state<string | null>(null);
   $effect(() => {
     const reference = hit, path = project, seed = initial;
     let cancelled = false;
     error = "";
-    if (seed && seed.hit.path === reference.path) doc = seed;
+    const read = () => call<ReadOutput>("read", { cwd: view.project, project: view.project, ...(view.wt ? { wt: view.wt } : {}), path: `./${reference.path}` });
+    if (seed && seed.hit.path === reference.path) { doc = seed; renamedTitle = null; }
+    // Переименование или перенос (см. passage): с диска берётся только новое название.
+    else if (movedTo === reference.path) void read().then(result => { if (!cancelled) renamedTitle = result.title; }).catch(() => {});
     else {
       doc = null;
-      void call<ReadOutput>("read", { cwd: view.project, project: view.project, ...(view.wt ? { wt: view.wt } : {}), path: `./${reference.path}` }).then(result => {
+      renamedTitle = null;
+      void read().then(result => {
         if (!cancelled) doc = { hit: reference, title: result.title, text: result.text, missing: false };
       }).catch(e => {
         if (cancelled) return;
@@ -109,8 +133,20 @@
   let section = $state<HTMLElement>();
   // Подпись вкладки задаётся при её создании: новое название после переименования или переноса окно получает отсюда.
   $effect(() => {
-    const title = doc && !doc.missing ? doc.title : null;
+    const title = doc && !doc.missing ? renamedTitle ?? doc.title : null;
     if (title !== null) untrack(() => section?.dispatchEvent(new CustomEvent("bars:document-title", { bubbles: true, detail: title })));
+  });
+  // Только что созданный документ: фокус в редактор, когда он прочитан и принимает ввод; один раз на открытие.
+  let focusedSeed: ViewedDocument | undefined;
+  $effect(() => {
+    const seed = initial;
+    if (!seed?.hit.focusEditor || seed === focusedSeed || !doc || doc.missing || !editor || !buffer || buffer.status === "loading") return;
+    focusedSeed = seed;
+    void tick().then(() => {
+      editor?.focus();
+      // Новая вкладка Dockview скрыта, пока не расставлена в следующем кадре.
+      if (!section?.contains(document.activeElement)) requestAnimationFrame(() => editor?.focus());
+    });
   });
   const clampHeight = (value: number) => Math.max(48, Math.min(value, (section?.clientHeight ?? 400) * 0.7));
   function resizeBacklinks(event: PointerEvent) {
@@ -258,23 +294,23 @@
     },
   });
   // «Открыть раздел» из выдачи: слова запроса подсвечиваются в отрисованном разделе (в исходнике подсвечиваются строки).
-  $effect(() => { void html; const terms = hit.terms; if (terms) void tick().then(() => { const section = body?.querySelector("#hit"); if (section) markTerms(section, terms); }); });
+  $effect(() => { void html; const terms = passage.terms; if (terms) void tick().then(() => { const section = body?.querySelector("#hit"); if (section) markTerms(section, terms); }); });
   // Прокрутка к отрывку при открытии и новом отрывке, при смене режима — к прежнему месту; правки текста её не двигают.
   $effect(() => {
-    void source; void hit.first_line; void doc;
+    void source; void passage.first_line; void doc;
     void tick().then(() => {
       const carried = carriedLine;
       carriedLine = 0;
       if (source && pendingHeading) { editor?.jumpToLine(pendingHeading); pendingHeading = 0; }
       else if (carried) showAtTop(carried);
-      else scroll(hit.first_line);
+      else scroll(passage.first_line);
     });
   });
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions: клавиши всплывают из редактора и элементов документа. -->
 <section class="document" bind:this={section} bind:clientWidth={width} tabindex="-1" onkeydown={commandKey} use:commandAdapter={documentCommands} aria-label={hit.title} data-document-path={hit.path} data-wt={view.wt ?? undefined} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
-  <header data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "header"}><div><b title={doc?.title ?? hit.title}>{doc?.title ?? hit.title}</b>{#if view.wt}<span class="wt-tag" data-testid="worktree-tag">worktree · {view.wt}</span>{/if}<small title={hit.path}>{hit.path}</small></div>
+  <header data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "header"}><div><b title={renamedTitle ?? doc?.title ?? hit.title}>{renamedTitle ?? doc?.title ?? hit.title}</b>{#if view.wt}<span class="wt-tag" data-testid="worktree-tag">worktree · {view.wt}</span>{/if}<small title={hit.path}>{hit.path}</small></div>
     {#if status}<span class="status" role="status" data-status={buffer?.status}>{status}</span>{/if}
     {#if source && buffer && buffer.status !== "readonly" && !buffer.unread}<button class="tool-toggle" title="Панель разметки" aria-label="Панель разметки" aria-pressed={toolbar} onclick={toggleToolbar}>Aa</button>{/if}
     <button title={source ? "Показать рендер" : "Показать исходник"} aria-label="Исходник / рендер" aria-pressed={source} onclick={togglePreview}><Icon name="eye" size={15} /></button>
@@ -307,9 +343,14 @@
       </div>
     {/if}
     {#if source && cheat}<div class="cheat" role="note"><code># Заголовок</code> · <code>**жирный**</code> · <code>*курсив*</code> · <code>`код`</code> · <code>- пункт</code> · <code>1. пункт</code> · <code>- [ ] задача</code> · <code>&gt; цитата</code> · <code>[текст](путь.md)</code> · <code>| а | б |</code> — таблица; <code>Tab</code> переходит по ячейкам, <code>Enter</code> продолжает список. <button aria-label="Скрыть шпаргалку" onclick={() => cheat = false}>×</button></div>{/if}
+    <!-- Структура лежит в области текста: плашки, панель разметки и шапка остаются над ней. -->
+    <div class="editor-area">
     <div class="body" class:editing={source} bind:this={body} data-document-path={hit.path} data-menu-kind={view.wt ? (source ? "editor" : undefined) : source ? "editor" : "file"} data-menu-place={view.wt ? (source ? "editor" : undefined) : source ? "editor" : "render"}>
       {#if source}<Editor bind:this={editor} text={text} historyVersion={buffer?.historyVersion ?? 0} links={() => linkTargets(app.tree, app.docsRoot)} semantic={semanticLinks} readonly={!buffer || buffer.status === "readonly" || buffer.status === "loading" || buffer.unread} hit={range} oninput={(value) => { found = null; buffer?.edit(value); }} />
       {:else}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><div class="md" onclick={followLink}>{@html html}</div>{/if}
+    </div>
+    {#if outline}<nav class="outline" aria-label="Структура документа"><button class="close" aria-label="Скрыть структуру" onclick={() => showOutline(false)}>×</button>{#each headings as h (`${h.line}:${h.label}`)}<button style:padding-left={`${4 + (h.level - 1) * 8}px`} data-menu-kind="heading" use:commandAdapter={headingCommands(h)} onclick={() => goToHeading(h.line)}>{h.label}</button>{:else}{#if buffer?.status !== "loading"}<p>В документе нет заголовков</p>{/if}{/each}</nav>
+    {:else}<button class="outline-open" title="Показать структуру" onclick={() => showOutline(true)}>☷</button>{/if}
     </div>
     <footer class="backlinks" aria-label="Ссылки документа">
       {#if backlinksOpen}<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
@@ -333,8 +374,6 @@
         {/if}
       </div>{/if}
     </footer>
-    {#if outline}<nav class="outline" aria-label="Структура документа"><button class="close" aria-label="Скрыть структуру" onclick={() => showOutline(false)}>×</button>{#each headings as h (`${h.line}:${h.label}`)}<button style:padding-left={`${4 + (h.level - 1) * 8}px`} data-menu-kind="heading" use:commandAdapter={headingCommands(h)} onclick={() => goToHeading(h.line)}>{h.label}</button>{:else}{#if buffer?.status !== "loading"}<p>В документе нет заголовков</p>{/if}{/each}</nav>
-    {:else}<button class="outline-open" title="Показать структуру" onclick={() => showOutline(true)}>☷</button>{/if}
   {/if}
 </section>
 
@@ -344,13 +383,14 @@
   header { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 6px 10px; }
   header div { flex: 1; min-width: 0; } b, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } b { font-size: var(--fs-base); } small { font: var(--fs-xs) var(--mono); color: var(--muted); }
   button { border: 0; background: transparent; color: var(--muted); padding: 3px 6px; border-radius: var(--r-xs); } button:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .editor-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .body { flex: 1; overflow: auto; padding: 10px 14px 60px; min-height: 0; }
   .body.editing { padding: 0; overflow: hidden; }
   .tools { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 8px; border-bottom: 1px solid var(--line); }
   .tools button { min-width: 26px; font-size: var(--fs-sm); } .tools .bold { font-weight: 700; } .tools .italic { font-style: italic; }
   .tool-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); } .tool-toggle { font-size: var(--fs-xs); }
   .cheat { padding: 6px 10px; font-size: var(--fs-sm); line-height: 1.7; background: var(--panel-2); border-bottom: 1px solid var(--line); } .cheat code { font: var(--fs-xs) var(--mono); } .cheat button { float: right; }
-  .status { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; } .status[data-status="error"], .status[data-status="conflict"] { color: var(--danger, #b3261e); }
+  .status { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; } .status[data-status="error"], .status[data-status="conflict"] { color: var(--bad); }
   .banner { margin: 0; padding: 6px 10px; font-size: var(--fs-sm); background: var(--accent-soft); border-bottom: 1px solid var(--line); } .banner button { color: var(--accent-text); text-decoration: underline; }
   .md { font-size: var(--fs-sm); line-height: 1.65; overflow-wrap: anywhere; } .md :global(h1) { font-size: var(--fs-md); } .md :global(h2), .md :global(h3) { font-size: var(--fs-base); }
   .md :global(.a) { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
@@ -370,8 +410,8 @@
   .bl-broken { display: block; padding: 3px 4px; color: var(--muted); }
   .bl-broken .bl-title { text-decoration: line-through; }
   .bl-note { margin: 2px; font-size: var(--fs-sm); color: var(--muted); }
-  .outline { position: absolute; right: 10px; top: 62px; width: 150px; max-height: 36%; overflow: auto; padding: 5px; border: 1px solid var(--line); border-radius: var(--r-sm); background: color-mix(in srgb, var(--panel) 90%, transparent); box-shadow: var(--shadow); }
-  .outline button { display: block; width: 100%; text-align: left; font-size: var(--fs-xs); padding: 2px 4px; } .outline .close { width: auto; margin-left: auto; } .outline p { margin: 0; padding: 2px 4px; font-size: var(--fs-xs); color: var(--muted); } .outline-open { position: absolute; right: 10px; top: 62px; background: var(--panel-2); }
+  .outline { position: absolute; right: 10px; top: 6px; width: 150px; max-height: 36%; overflow: auto; padding: 5px; border: 1px solid var(--line); border-radius: var(--r-sm); background: color-mix(in srgb, var(--panel) 90%, transparent); box-shadow: var(--shadow); }
+  .outline button { display: block; width: 100%; text-align: left; font-size: var(--fs-xs); padding: 2px 4px; } .outline .close { width: auto; margin-left: auto; } .outline p { margin: 0; padding: 2px 4px; font-size: var(--fs-xs); color: var(--muted); } .outline-open { position: absolute; right: 10px; top: 6px; background: var(--panel-2); }
   .wt-tag { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 18px; vertical-align: middle; }
   .wt-note { margin: 6px 8px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: var(--r-md); color: var(--muted); font-size: var(--fs-sm); }
 </style>

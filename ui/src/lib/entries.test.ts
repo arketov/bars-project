@@ -209,6 +209,39 @@ describe("операции с файлами и папками", () => {
     host.remove();
   });
 
+  it("после удаления фокус остаётся в той же папке: на соседе, без соседей — на строке папки", async () => {
+    const host = document.createElement("div"); host.className = "tree";
+    host.innerHTML = ["a", "a/b", "a/b/y.md", "a/fresh.md", "a/x.md", "empty"].map((path) => `<div class="row" tabindex="-1" data-tree-node="${path}"></div>`).join("");
+    document.body.append(host);
+    const row = (path: string) => host.querySelector<HTMLElement>(`[data-tree-node="${path}"]`)!;
+    api.entryTrash.mockResolvedValue({ status: "ok", path: "docs/a/x.md" });
+    const remove = async (path: string) => {
+      row(path).focus();
+      entries.open("trash", path);
+      await vi.waitFor(() => expect(entries.deleteState).toBe("ready"));
+      await entries.submit(""); await tick();
+    };
+    // Последний в папке: следующая строка — чужая папка «empty», фокус идёт на предыдущего соседа.
+    await remove("a/x.md");
+    expect(document.activeElement).toBe(row("a/fresh.md"));
+    // Единственный файл папки: фокус на самой папке.
+    await remove("a/b/y.md");
+    expect(document.activeElement).toBe(row("a/b"));
+    host.remove();
+  });
+
+  it("диалог удаления согласует местоимение с папкой и файлом", async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+    for (const [path, text] of [["a", "её можно восстановить"], ["a/x.md", "его можно восстановить"]]) {
+      entries.open("trash", path);
+      const el = document.createElement("div"); document.body.append(el);
+      const dialog = mount(EntryDialog, { target: el }); flushSync();
+      expect(el.textContent).toContain(text);
+      entries.cancel();
+      await unmount(dialog); el.remove();
+    }
+  });
+
   it("новый документ создаётся в папке по пути проекта и открывается", async () => {
     api.entryCreateDoc.mockResolvedValue({ status: "ok", path: "docs/a/n.md" });
     entries.open("newDoc", "a");
@@ -216,7 +249,7 @@ describe("операции с файлами и папками", () => {
     await entries.submit("  n  ");
     expect(api.entryCreateDoc).toHaveBeenCalledWith(project.path, "docs/a", "n");
     expect(app.loadTree).toHaveBeenCalled();
-    expect(app.openDocument).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/a/n.md" }));
+    expect(app.openDocument).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/a/n.md", focusEditor: true }));
     expect(entries.request).toBeNull();
   });
 
@@ -225,7 +258,7 @@ describe("операции с файлами и папками", () => {
     entries.open("newDir", ".");
     await entries.submit("m");
     expect(api.entryCreateDir).toHaveBeenCalledWith(project.path, "docs", "m");
-    expect(app.openDocument).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/m/index.md" }));
+    expect(app.openDocument).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/m/index.md", focusEditor: true }));
     api.entryCreateDir.mockResolvedValue({ status: "partial", path: "docs/n", index_path: "docs/n/index.md", kind: "io", message: "диск полон" });
     entries.open("newDir", ".");
     await entries.submit("n");

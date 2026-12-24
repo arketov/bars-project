@@ -147,6 +147,23 @@ it("ошибка чтения оставляет черновик и запре�
   expect(await settings.save()).toBe(false); expect(button("Сохранить").disabled).toBe(true);
 });
 
+it("настройки не прочитаны: «Повторить» перечитывает файл, до этого полоса не называет путь", async () => {
+  let down = true;
+  vi.mocked(call).mockImplementation(async (method, params) => {
+    if (method === "settings_get") {
+      if (down) throw new Error("нет связи с воркером");
+      return clone(disk) as never;
+    }
+    return await mockCall(method, params ?? {}) as never;
+  });
+  await render();
+  expect(document.body.textContent).toContain("Настройки не прочитаны");
+  expect(document.querySelector(".savebar")!.textContent).not.toContain("сохранены в");
+  down = false; button("Повторить").click(); await settle();
+  expect(document.body.textContent).not.toContain("Настройки не прочитаны");
+  expect(document.querySelector(".savebar")!.textContent).toContain("Настройки сохранены в");
+});
+
 it("пустое числовое поле переживает проверку фокуса и остаётся доступным для исправления", async () => {
   await render(); settings.draft!.search.results = undefined as unknown as number;
   window.dispatchEvent(new Event("focus")); await settle();

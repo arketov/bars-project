@@ -115,14 +115,20 @@
 
   async function confirmed() {
     const action = confirm;
+    let removed = false;
     if (action === "delete" && detail) {
-      if (await store.remove(detail.id)) cardOpen = false;
+      removed = await store.remove(detail.id);
     } else if (action === "clear") {
-      if (await store.clear()) cardOpen = false;
+      removed = await store.clear();
     } else if (action === "merge" && detail) {
       if (await store.merge(detail.id, Number(mergeSource))) mergeSource = "";
     }
     confirm = null;
+    if (!removed) return;
+    cardOpen = false;
+    // Кнопка, открывшая подтверждение, исчезла или выключена: фокус — на первую тему, в пустом списке — на его управление.
+    await tick();
+    (listEl?.querySelector<HTMLElement>("[data-new-topic-id]") ?? listEl?.closest(".list")?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
   }
 
   const topicsWord = (n: number) => plural(n, ["тема", "темы", "тем"]);

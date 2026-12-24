@@ -149,7 +149,7 @@
 {#snippet indexingFirst(name: string)}
   <div class="empty">
     <div class="art"><Icon name="search" size={30} width={2} /></div>
-    <h1>{name} индексируется впервые</h1>
+    <h1>{app.activity?.paused ? `${name}: первая индексация на паузе` : `${name} индексируется впервые`}</h1>
     <p>Пока в индексе ничего нет, поиск вернёт пустой результат. Дерево документов уже видно.</p>
     {#if percent !== null}<p class="muted mini">{percent} %</p>{/if}
     <div class="acts"><button class="ghost" onclick={() => app.openIndexing()}>Ход индексации</button></div>
@@ -360,7 +360,7 @@
       <div class="wrap">
         <Banner
           kind="acc"
-          title="Идёт обновление индекса · ждут {app.waitingOf(project.path)} {plural(app.waitingOf(project.path), ['документ', 'документа', 'документов'])}"
+          title="{app.activity?.paused ? 'Индексация на паузе' : 'Идёт обновление индекса'} · ждут {app.waitingOf(project.path)} {plural(app.waitingOf(project.path), ['документ', 'документа', 'документов'])}"
           text="Поиск работает по тому, что уже проиндексировано; правки последних минут могут в выдаче не появиться."
         >
           {#if percent !== null}<span class="muted mini">{percent} %</span>{/if}

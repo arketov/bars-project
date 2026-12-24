@@ -48,6 +48,8 @@ export function workspaceCommands(options:WorkspaceCommands) {
   function reason(id:string,target:Target):string|undefined {
     const command=catalog.find(c=>c.id===id)!;
     if (command.future) return command.future;
+    // Под экраном настроек рабочая область не видна: команда вкладки, документа или графа подействовала бы вслепую.
+    if (app.view==='settings'&&['panel','document','editor','graph'].includes(command.context)) return 'Сначала закройте настройки';
     if (target.project!==app.current) return 'Проект уже изменён';
     if (target.docsRoot!==app.docsRoot) return 'Папка документации уже изменилась';
     if (target.panel&&!api.getPanel(target.panel)) return 'Вкладка уже закрыта';
@@ -95,7 +97,7 @@ export function workspaceCommands(options:WorkspaceCommands) {
   function openByName() {
     const project=app.current!, targets=documentTargets(app.tree,app.docsRoot,true);
     const choice=(t:{path:string;docs:string;title:string},semantic=false):Choice=>({id:t.path,title:t.title,hint:semantic?`${t.docs} · по смыслу`:t.docs,
-      run:()=>app.openDocument({path:t.path,title:t.title,first_line:0,last_line:0}),alt:()=>app.openInNewWindow(t.path)});
+      run:()=>app.openDocument({path:t.path,title:t.title,first_line:0,last_line:0,focus:true}),alt:()=>app.openInNewWindow(t.path)});
     const semantic:More=async query=>{
       const output=await call<SearchOutput>('search',{cwd:project,project,query,modules:[],files:[],limit:10});
       const byPath=new Map(targets.map(t=>[t.path,t]));
@@ -183,5 +185,5 @@ export function workspaceCommands(options:WorkspaceCommands) {
     state:tabState,
     run:(id,panelId)=>execute(id,{...capture(),panel:panelId}),
   });
-  return { execute,show,dispose:()=>{unregister();window.removeEventListener('keydown',route);window.removeEventListener('compositionstart',start);window.removeEventListener('compositionend',end);} };
+  return { execute,show,focus,dispose:()=>{unregister();window.removeEventListener('keydown',route);window.removeEventListener('compositionstart',start);window.removeEventListener('compositionend',end);} };
 }

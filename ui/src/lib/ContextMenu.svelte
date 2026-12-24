@@ -260,7 +260,8 @@
     }
     if (item.action === "appearance" && styleTarget && app.current) {
       const style = styleTarget, owner = app.current;
-      close();
+      // Панель запомнит сфокусированный объект и вернёт на него фокус по Escape.
+      close(true);
       picker = { ...style, project: owner, x: origin.x, y: origin.y };
       return;
     }
@@ -283,7 +284,13 @@
           await copyText(query);
           app.flash("Запрос скопирован");
         } else if (item.action === "closeTopic" && !app.topics.busy) {
-          if (await app.topics.remove(selectedTopic.id)) app.flash("Тема закрыта и удалена");
+          if (await app.topics.remove(selectedTopic.id)) {
+            app.flash("Тема закрыта и удалена");
+            // Меню вернуло фокус на строку темы, а она исчезла вместе с темой.
+            await tick();
+            const page = globalThis.document;
+            if (page.activeElement === page.body) (page.querySelector<HTMLElement>("[data-new-topic-id]") ?? page.querySelector<HTMLElement>(".topics .pane.list button:not(:disabled)"))?.focus();
+          }
         }
       } else if (directory && ["reveal", "path", "checkProject"].includes(item.action)) {
         const action = item.action === "reveal" ? "open" : item.action === "checkProject" ? "check" : "path";
@@ -317,10 +324,15 @@
     if (event.key === "Tab" && returnFocus && !items.length) { close(); return; }
     if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
       const element = globalThis.document.activeElement;
-      if (element instanceof HTMLElement && (projectAt(element) || folderAt(element) || documentAt(element) || topicAt(element) || menuTargetAt(element))) {
+      // Фокус вкладки стоит на обёртке Dockview, а меню описано на её содержимом: closest() идёт только вверх.
+      const inner = element?.getAttribute('role') === 'tab' ? element.querySelector<HTMLElement>('[data-menu-kind], [data-document-path]') : null;
+      const source = inner ?? element;
+      if (element instanceof HTMLElement && (projectAt(source) || folderAt(source) || documentAt(source) || topicAt(source) || menuTargetAt(source))) {
         event.preventDefault();
         const rect = element.getBoundingClientRect();
-        element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
+        source!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
+        // Содержимое вкладки фокус не принимает: после меню он возвращается на саму вкладку.
+        if (inner && items.length) returnFocus = element;
         return;
       }
     }

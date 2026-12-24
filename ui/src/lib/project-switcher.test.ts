@@ -123,6 +123,14 @@ it("стрелки, Home/End, Enter и пробел; Esc возвращает ф
   expect(document.activeElement).toBe(document.querySelector("button.proj"));
 });
 
+it("выбор проекта клавишей возвращает фокус на кнопку проекта", async () => {
+  app.select = vi.fn(async (path: string) => { app.current = path; }) as typeof app.select;
+  await openMenu();
+  key(field(), "ArrowDown"); key(document.activeElement!, "Enter"); await settle();
+  expect(menu()).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector("button.proj"));
+});
+
 it("Tab и Shift+Tab из фильтра закрывают меню, не отменяя переход", async () => {
   for (const shiftKey of [false, true]) {
     await openMenu();

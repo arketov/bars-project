@@ -28,7 +28,7 @@ describe("переход по ссылке в никуда", () => {
     api.entryCreateDoc.mockResolvedValue({status:"ok",path:"docs/a/Новая.md"});
     await followLink.create();
     expect(api.entryCreateDoc).toHaveBeenCalledWith("project","docs/a","Новая.md");
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({path:"docs/a/Новая.md"}));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({path:"docs/a/Новая.md",focusEditor:true}));
     open.mockRestore(); tree.mockRestore();
   });
   it("ссылки на Index.md открываются; занятое имя остаётся ошибкой без перезаписи", async () => {
@@ -93,6 +93,8 @@ describe("переход по ссылке в никуда", () => {
       expect(target.querySelector("dialog")?.open).toBe(true);
       expect(target.textContent).toContain("docs/a/Новая.md");
       expect(api.entryCreateDoc).not.toHaveBeenCalled();
+      // Без класса кнопка остаётся стандартной серой кнопкой браузера и не читается в тёмной теме.
+      expect(target.querySelector("footer button")?.classList.contains("ghost")).toBe(true);
       api.entryCreateDoc.mockResolvedValue({status:"error",kind:"exists",message:"Уже есть"});
       target.querySelector<HTMLButtonElement>("button.btn")!.click();
       await tick(); flushSync();
