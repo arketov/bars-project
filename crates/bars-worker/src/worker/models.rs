@@ -776,7 +776,7 @@ impl SharedReranker {
 impl SharedReranker {
     /// Загружает модель, если она ещё не загружена.
     fn prepare(&self) -> Result<(), RerankError> {
-        self.with(&mut Duration::ZERO, |_| Ok(()))
+        self.with(&mut Duration::default(), |_| Ok(()))
     }
 
     // Загрузка и использование непрерывно держат model-lock: reaper не может

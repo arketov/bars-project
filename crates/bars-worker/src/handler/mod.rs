@@ -23,6 +23,7 @@ mod worktree_view;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bars_core::doc_path::resolve_doc_path;
 use bars_core::indexing::chunking::document_title;
