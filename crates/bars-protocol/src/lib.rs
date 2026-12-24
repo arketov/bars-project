@@ -7,6 +7,7 @@
 //! Контракт — `docs/architecture/protocol.md` и `docs/architecture/ipc.md`.
 
 mod audits;
+mod cancel;
 mod client;
 mod disk_read;
 mod endpoint;
@@ -35,6 +36,7 @@ pub mod winsid;
 
 pub use audits::*;
 pub use bars_graph as graph_types;
+pub use cancel::{cancel_flag, cancellable};
 pub use client::{Client, ClientError};
 pub use disk_read::*;
 pub use endpoint::Endpoint;

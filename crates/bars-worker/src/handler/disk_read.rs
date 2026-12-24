@@ -66,6 +66,9 @@ impl WorkerHandler {
         if let Some(path) = &p.path {
             document_path(path)?;
         }
+        if p.after_path.is_some() && p.path.is_some() {
+            return Err(invalid("after_path не сочетается с path"));
+        }
         // Агенту — только одна конкретная строка; широкий шаблон уходит в смысловой поиск bars_search (ISS-109).
         crate::text_search::breadth::check(&p.query, p.regex)?;
         // По виду worktree точный поиск идёт по диску W: обход корня вида без списка областей.
@@ -81,7 +84,7 @@ impl WorkerHandler {
         let hits_limit = p.limit_hits.unwrap_or(100).min(500);
         let requested = json!({"limit_docs":p.limit_docs,"limit_hits":p.limit_hits});
         let applied = json!({"limit_docs":docs_limit,"limit_hits":hits_limit,"page_size":if p.path.is_some(){hits_limit.min(100)}else{5},"offset":p.offset,
-            "path":p.path,"revision":p.revision,"case_sensitive":p.case_sensitive,"regex":p.regex,
+            "path":p.path,"revision":p.revision,"after_path":p.after_path,"case_sensitive":p.case_sensitive,"regex":p.regex,
             "path_filter":p.path_filter,"modules":p.modules,"files":p.files,"paths":p.paths});
         let clamped =
             p.limit_docs.is_some_and(|n| n > 100) || p.limit_hits.is_some_and(|n| n > 500);
@@ -104,14 +107,14 @@ impl WorkerHandler {
         // Контекст MCP не входит в ActiveSearches окна; отмена другого вызова его не затрагивает.
         let stop = Arc::new(AtomicBool::new(false));
         let _cancel = CancelOnDrop(Arc::clone(&stop));
-        let result = tokio::task::spawn_blocking(move || {
-            crate::text_search::search_with_policy(
+        let after = p.after_path;
+        let (result, next_after_path) = tokio::task::spawn_blocking(move || {
+            crate::text_search::search_agent(
                 &project,
                 Path::new(&docs),
                 &params,
                 &stop,
-                true,
-                20,
+                after.as_deref(),
             )
         })
         .await
@@ -132,6 +135,7 @@ impl WorkerHandler {
             applied,
             clamped,
             limit_reasons,
+            next_after_path,
         })
     }
 

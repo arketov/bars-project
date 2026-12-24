@@ -27,6 +27,10 @@ pub struct DiskTextParams {
     #[serde(default)]
     pub offset: usize,
     pub revision: Option<String>,
+    /// Продолжение списка документов: берутся файлы после этого пути (от корня проекта) в порядке
+    /// обхода. Не сочетается с `path`.
+    #[serde(default)]
+    pub after_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +41,9 @@ pub struct DiskTextOutput {
     pub applied: serde_json::Value,
     pub clamped: bool,
     pub limit_reasons: Vec<String>,
+    /// `after_path` следующей страницы; `None` — документов с вхождениями дальше нет.
+    #[serde(default)]
+    pub next_after_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +86,8 @@ mod tests {
         let call = Call::from_request(&p.request(Id::Number(1))).unwrap();
         assert!(call.allowed_for(ClientKind::Mcp));
         assert!(!call.window_only());
+        // Клиент без `after_path` остаётся рабочим.
+        assert_eq!(p.after_path, None);
         let links: DiskLinksParams =
             serde_json::from_value(serde_json::json!({"cwd":"C:/p","path":"docs/a.md"})).unwrap();
         assert_eq!(links.direction, "outgoing");

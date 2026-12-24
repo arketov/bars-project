@@ -461,7 +461,8 @@ pub fn like(output: &LikeOutput) -> String {
 }
 
 /// Агентский `occurrences`: каждое вхождение строкой `путь:строка:колонка`, продолжение курсором.
-pub fn occurrences(output: &DiskTextOutput) -> String {
+/// `binding` — отпечаток запроса и области для курсора следующих документов.
+pub fn occurrences(output: &DiskTextOutput, binding: &str) -> String {
     let mut text = String::from("=== OCCURRENCES ===\n");
     for doc in &output.result.documents {
         for hit in &doc.hits {
@@ -472,20 +473,16 @@ pub fn occurrences(output: &DiskTextOutput) -> String {
             );
         }
     }
-    let truncated = output.result.truncated.is_some();
-    if truncated {
-        let _ = writeln!(
-            text,
-            "totals: documents {}, hits {} (lower bound — the list was truncated)",
-            output.result.docs_total, output.result.hits_total
-        );
-    } else {
-        let _ = writeln!(
-            text,
-            "totals: documents {}, hits {}",
-            output.result.docs_total, output.result.hits_total
-        );
-    }
+    let note = match output.result.truncated {
+        Some(_) if output.next_after_path.is_some() => " (this page only)",
+        Some(_) => " (lower bound — the list was truncated)",
+        None => "",
+    };
+    let _ = writeln!(
+        text,
+        "totals: documents {}, hits {}{note}",
+        output.result.docs_total, output.result.hits_total
+    );
     if output.result.skipped_total > 0 {
         let _ = writeln!(
             text,
@@ -496,28 +493,19 @@ pub fn occurrences(output: &DiskTextOutput) -> String {
     if output.clamped {
         let _ = writeln!(text, "clamped: a limit exceeded the maximum");
     }
-    // Список документов курсором не продолжается: подсказываем, как получить остальное.
-    match output.result.truncated.as_deref() {
-        Some("docs") => {
-            let limit = output.applied["limit_docs"].as_u64().unwrap_or(0);
-            let how = if limit < 100 {
-                "raise limit (max 100) or narrow with in="
-            } else {
-                "limit is at its maximum 100, narrow with in="
-            };
-            let _ = writeln!(
-                text,
-                "document list cut at {limit}, there is no next page: {how}"
-            );
-        }
-        Some("hits") => {
-            let limit = output.applied["limit_hits"].as_u64().unwrap_or(0);
-            let _ = writeln!(
-                text,
-                "cut at {limit} hits, there is no next page of documents: narrow with in= or use a more specific string"
-            );
-        }
-        _ => {}
+    if let Some(after) = &output.next_after_path {
+        let cursor = serde_json::json!({"after_path": after, "search": binding});
+        let _ = writeln!(
+            text,
+            "more documents: repeat with cursor {}",
+            serde_json::to_string(&cursor).expect("курсор сериализуется")
+        );
+    } else if output.result.truncated.as_deref() == Some("docs") {
+        // Воркер старой сборки продолжения не даёт.
+        let _ = writeln!(
+            text,
+            "document list cut, the worker gave no continuation: narrow with in="
+        );
     }
     let offset = output.applied["offset"].as_u64().unwrap_or(0);
     for doc in &output.result.documents {
@@ -1904,17 +1892,23 @@ mod tests {
 
     #[test]
     fn occurrences_tell_how_to_continue() {
-        let text = occurrences(&occurrences_output("docs", 0));
+        let mut output = occurrences_output("docs", 0);
+        output.next_after_path = Some("docs/a.md".into());
+        let text = occurrences(&output, "k");
         assert!(
-            text.contains("document list cut at 20, there is no next page: raise limit (max 100) or narrow with in=\n"),
+            text.contains(
+                "more documents: repeat with cursor {\"after_path\":\"docs/a.md\",\"search\":\"k\"}\n"
+            ),
             "{text}"
         );
-        let text = occurrences(&occurrences_output("hits", 0));
-        assert!(text.contains("cut at 500 hits"), "{text}");
-        // Курсор продолжения накапливает смещение.
-        let text = occurrences(&occurrences_output("page", 105));
+        assert!(text.contains("hits 9 (this page only)\n"), "{text}");
+        // Без продолжения от воркера список честно назван усечённым.
+        let text = occurrences(&occurrences_output("docs", 0), "k");
+        assert!(text.contains("gave no continuation"), "{text}");
+        // Курсор вхождений документа накапливает смещение.
+        let text = occurrences(&occurrences_output("page", 105), "k");
         assert!(text.contains("\"offset\":106"), "{text}");
-        assert!(!text.contains("there is no next page"), "{text}");
+        assert!(!text.contains("more documents"), "{text}");
     }
 
     #[test]

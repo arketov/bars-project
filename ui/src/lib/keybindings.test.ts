@@ -41,3 +41,11 @@ it('«Найти в документе» действует и стоит на C
   expect(command.future).toBeUndefined();
   expect(signature(bindingFor(command,{},'windows'))).toBe('Control+KeyF');
 });
+
+it('несделанные команды подписаны «Ещё не сделано», сделанные документа, аудита и графа доступны', () => {
+  expect(catalog.filter(c => c.future).map(c => c.id).sort()).toEqual(['audit.run.topics','graph.filters','graph.pan','graph.view','project.create']);
+  expect(new Set(catalog.flatMap(c => c.future ? [c.future] : []))).toEqual(new Set(['Ещё не сделано']));
+  const keys = (id: string) => signature(bindingFor(catalog.find(c => c.id === id)!, {}, 'windows'));
+  expect(keys('document.preview')).toBe('Control+Shift+KeyE');
+  expect(keys('document.save')).toBe('Control+KeyS');
+});

@@ -49,6 +49,33 @@ async fn disk_reads_freshness_continuation_scope_and_history() {
         )
         .await;
     assert!(error && text.contains("stale_revision"), "{text}");
+    // Список документов продолжается своим курсором; чужой запрос его не принимает.
+    for name in ["page1.md", "page2.md"] {
+        fs::write(root.join("docs").join(name), "страничный\n").unwrap();
+    }
+    let args = json!({"query":"страничный","occurrences":true,"limit":1});
+    let (error, text) = mcp.tool("bars_search", args.clone()).await;
+    assert!(!error, "{text}");
+    assert!(text.contains("docs/page1.md:1:1"), "{text}");
+    let next = text
+        .lines()
+        .find_map(|line| line.strip_prefix("more documents: repeat with cursor "))
+        .unwrap()
+        .to_string();
+    let mut second = args.clone();
+    second["cursor"] = json!(next);
+    let (error, text) = mcp.tool("bars_search", second).await;
+    assert!(!error, "{text}");
+    assert!(text.contains("docs/page2.md:1:1"), "{text}");
+    assert!(!text.contains("page1.md"), "{text}");
+    assert!(!text.contains("more documents"), "{text}");
+    let (error, text) = mcp
+        .tool(
+            "bars_search",
+            json!({"query":"свежий","occurrences":true,"cursor":next}),
+        )
+        .await;
+    assert!(error && text.contains("another query or scope"), "{text}");
     // Ссылки документа — view=links, свежая сверка диска.
     let (error, text) = mcp
         .tool("bars_read", json!({"path":"docs/fresh.md","view":"links"}))

@@ -74,6 +74,31 @@ it("«Отменить»: окно перестаёт ждать, поздний
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("«Отменить» и новый поиск взамен идущего прерывают расчёт воркера", async () => {
+  const sent = (method: string) => invoke.mock.calls.filter(([name]) => name === method).map(([, params]) => params);
+  const ids = () => sent("search").map((params) => (params?._window as { request_id: string }).request_id);
+  const first = app.search();
+  await vi.advanceTimersByTimeAsync(10);
+  const answerFirst = answer;
+  const second = app.search();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(sent("search_cancel")).toEqual([{ request_id: ids()[0] }]);
+  app.cancelSearch();
+  expect(sent("search_cancel")).toEqual([{ request_id: ids()[0] }, { request_id: ids()[1] }]);
+  answerFirst(found); answer(found); await first; await second;
+  expect(app.results).toBeNull();
+});
+
+it("после ответа отменять нечего", async () => {
+  const pending = app.search();
+  await vi.advanceTimersByTimeAsync(10);
+  answer(found); await pending;
+  app.cancelSearch();
+  void app.search();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(invoke.mock.calls.filter(([method]) => method === "search_cancel")).toEqual([]);
+});
+
 it("смена проекта снимает таймеры поиска и отметку отмены", async () => {
   void app.search();
   await vi.advanceTimersByTimeAsync(1000);

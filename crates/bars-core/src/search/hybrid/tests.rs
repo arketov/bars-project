@@ -351,6 +351,41 @@ fn run(
     search(index, embedder, None, &open_settings(), request)
 }
 
+/// Поднимает признак отмены во время своего вызова, как клиент, закрывший канал.
+struct CancellingReranker(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Reranker for CancellingReranker {
+    fn rerank(&mut self, _query: &str, _documents: &[&str]) -> Result<Vec<f32>, RerankError> {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err(RerankError::Rerank("поиск отменён".into()))
+    }
+}
+
+#[test]
+fn cancelled_search_is_a_distinct_result_and_not_a_rerank_failure() {
+    let (_dir, index, mut embedder) = project();
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut reranker = CancellingReranker(cancel.clone());
+    let during_rerank = {
+        let _scope = crate::search::cancel_scope(cancel.clone());
+        search(
+            &index,
+            &mut embedder,
+            Some(&mut reranker),
+            &open_settings(),
+            &request("поиск"),
+        )
+    };
+    assert!(matches!(during_rerank, Err(SearchError::Cancelled)));
+    let before_embedding = {
+        let _scope = crate::search::cancel_scope(cancel);
+        run(&index, &mut embedder, &request("поиск"))
+    };
+    assert!(matches!(before_embedding, Err(SearchError::Cancelled)));
+    // Признак снят вместе с областью.
+    assert!(run(&index, &mut embedder, &request("поиск")).is_ok());
+}
+
 fn paths(response: &SearchResponse) -> Vec<&str> {
     response.hits.iter().map(|hit| hit.path.as_str()).collect()
 }

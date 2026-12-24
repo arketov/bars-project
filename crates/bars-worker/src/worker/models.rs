@@ -560,6 +560,10 @@ impl ModelSlot {
         let mut guard = lock(&self.model);
         *waited = started.elapsed();
         self.waiting_queries.fetch_sub(1, Ordering::SeqCst);
+        // Пока запрос стоял в очереди, его могли бросить: модель не занимается.
+        if bars_core::search::is_cancelled() {
+            return Err(EmbedError::Embed("поиск отменён".into()));
+        }
         self.load_and_run(&mut guard, f)
     }
 
@@ -659,8 +663,7 @@ impl Embedder for SharedEmbedder {
 
     fn embed(&mut self, texts: &[&str]) -> Result<Vec<Vec<f32>>, EmbedError> {
         // Короткие тексты считаются вместе: пачка дополняется до самого длинного текста.
-        let mut order: Vec<usize> = (0..texts.len()).collect();
-        order.sort_by_key(|&index| texts[index].len());
+        let order = length_order(texts);
         let sorted: Vec<&str> = order.iter().map(|&index| texts[index]).collect();
 
         let mut vectors = Vec::with_capacity(texts.len());
@@ -693,6 +696,13 @@ impl Embedder for SharedEmbedder {
         self.refresh();
         Ok(vector)
     }
+}
+
+/// Порядок текстов по длине в символах — в той же мере, что предел пачки.
+fn length_order(texts: &[&str]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..texts.len()).collect();
+    order.sort_by_key(|&index| texts[index].chars().count());
+    order
 }
 
 /// Режет тексты, отсортированные по длине, на пачки: не больше `size` текстов и, если задан
@@ -779,6 +789,9 @@ impl SharedReranker {
         let started = Instant::now();
         let mut guard = lock(&self.slot.model);
         *waited = started.elapsed();
+        if bars_core::search::is_cancelled() {
+            return Err(RerankError::Rerank("поиск отменён".into()));
+        }
         if guard.model.is_none() {
             lock(&self.slot.runtime).state = "loading";
             match (self.slot.loader)() {
@@ -1782,6 +1795,28 @@ mod tests {
     }
 
     #[test]
+    fn batches_are_ordered_by_characters_not_bytes() {
+        // По байтам латиница оказалась бы раньше кириллицы, и пачка из трёх превысила бы предел.
+        let latin = "a".repeat(1400);
+        let cyrillic = "я".repeat(800);
+        let texts = [
+            latin.as_str(),
+            cyrillic.as_str(),
+            latin.as_str(),
+            cyrillic.as_str(),
+        ];
+
+        let order = length_order(&texts);
+        assert_eq!(order, [1, 3, 0, 2]);
+        let sorted: Vec<&str> = order.iter().map(|&index| texts[index]).collect();
+        let sizes: Vec<usize> = split_batches(&sorted, BATCH_SIZE, Some(BATCH_CHARS))
+            .iter()
+            .map(|batch| batch.len())
+            .collect();
+        assert_eq!(sizes, [2, 2]);
+    }
+
+    #[test]
     fn query_gets_the_model_between_batches() {
         let provider = FakeProvider::new("m1");
         let models = Models::new(provider.clone());
@@ -1847,6 +1882,30 @@ mod tests {
         assert_eq!(asking.join().unwrap()[0], 6.0);
         indexing.join().unwrap();
         assert_eq!(provider.counters.texts.load(Ordering::SeqCst), 9);
+    }
+
+    #[test]
+    fn a_cancelled_query_leaves_the_queue_without_running_the_model() {
+        let provider = FakeProvider::new("m1");
+        let models = Models::new(provider.clone());
+        let mut query = models.embedder(&settings()).unwrap();
+        let slot = Arc::clone(query.slot());
+        query.prepare().unwrap();
+
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let guard = lock(&slot.model);
+        let asking = std::thread::spawn(move || {
+            let _scope = bars_core::search::cancel_scope(flag);
+            query.embed_query("запрос").is_err()
+        });
+        wait_until(|| slot.waiting_queries.load(Ordering::SeqCst) == 1);
+        cancel.store(true, Ordering::SeqCst);
+        drop(guard);
+
+        assert!(asking.join().unwrap());
+        assert_eq!(slot.waiting_queries.load(Ordering::SeqCst), 0);
+        assert_eq!(provider.counters.embed_calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]

@@ -202,17 +202,35 @@ pub fn search(
     p: &TextSearchParams,
     stop: &AtomicBool,
 ) -> Result<TextSearchOutput, RpcError> {
-    search_with_policy(project, docs_root, p, stop, false, usize::MAX)
+    run(project, docs_root, p, stop, None).map(|(output, _)| output)
 }
 
-pub fn search_with_policy(
+/// Агентская страница: берутся файлы после `after_path` в порядке обхода (по возрастанию пути).
+/// Второе значение — `after_path` следующей страницы, только если дальше есть вхождения.
+/// Ревизия документа проверяется строго, список пропущенных ограничен.
+pub fn search_agent(
     project: &Path,
     docs_root: &Path,
     p: &TextSearchParams,
     stop: &AtomicBool,
-    strict_revision: bool,
-    skipped_limit: usize,
-) -> Result<TextSearchOutput, RpcError> {
+    after_path: Option<&str>,
+) -> Result<(TextSearchOutput, Option<String>), RpcError> {
+    run(project, docs_root, p, stop, Some(AgentPage { after_path }))
+}
+
+struct AgentPage<'a> {
+    after_path: Option<&'a str>,
+}
+
+fn run(
+    project: &Path,
+    docs_root: &Path,
+    p: &TextSearchParams,
+    stop: &AtomicBool,
+    agent: Option<AgentPage<'_>>,
+) -> Result<(TextSearchOutput, Option<String>), RpcError> {
+    let strict_revision = agent.is_some();
+    let skipped_limit = if strict_revision { 20 } else { usize::MAX };
     let started = Instant::now();
     let re = matcher(p)?;
     let filter = path_matcher(&p.path_filter)?;
@@ -266,7 +284,7 @@ pub fn search_with_policy(
                 .iter()
                 .any(|folder| stored.starts_with(folder.as_str()))
     };
-    let files: Vec<_> = walk
+    let mut files: Vec<_> = walk
         .files
         .into_iter()
         .filter(|f| {
@@ -284,6 +302,10 @@ pub fn search_with_policy(
             ErrorKind::FileNotFound,
             "Документ не найден в области поиска",
         ));
+    }
+    // Курсор следует порядку обхода, а не итоговой сортировке с подъёмом названий.
+    if let Some(after) = agent.as_ref().and_then(|page| page.after_path) {
+        files.retain(|f| f.path.as_str() > after);
     }
     let mut out = TextSearchOutput {
         skipped_total: walk.problems_total,
@@ -313,6 +335,8 @@ pub fn search_with_policy(
         .as_ref()
         .map_err(|e| invalid(e.clone()))?;
     let mut processed = 0;
+    // `overflow` — не вошедший документ уже найден; `clipped` — вхождения вошедшего урезаны.
+    let (mut overflow, mut clipped) = (false, false);
     for batch in files.chunks(32) {
         if stop.load(Ordering::Relaxed) {
             return Err(cancelled());
@@ -365,6 +389,7 @@ pub fn search_with_policy(
                     }
                     .into(),
                 );
+                overflow = true;
                 break;
             }
             let mut doc = doc;
@@ -377,6 +402,7 @@ pub fn search_with_policy(
                 doc.hits_total = remaining;
                 doc.has_more = true;
                 out.truncated = Some("hits".into());
+                clipped = true;
             }
             doc.hits.truncate(remaining);
             out.hits_total += doc.hits_total;
@@ -402,6 +428,47 @@ pub fn search_with_policy(
             break;
         }
     }
+    // Агенту продолжение даётся, только когда дальше действительно есть вхождения.
+    let mut next_after = None;
+    if strict_revision && p.path.is_none() && out.truncated.is_some() {
+        let mut remains = overflow;
+        if !remains {
+            for batch in files[processed..].chunks(32) {
+                if stop.load(Ordering::Relaxed) {
+                    return Err(cancelled());
+                }
+                let found: Vec<_> = pool.install(|| {
+                    batch
+                        .par_iter()
+                        .map(|f| search_file(f, &re, p, 0, stop, false))
+                        .collect()
+                });
+                for (file, result) in batch.iter().zip(found) {
+                    match result {
+                        Ok(Some(_)) => remains = true,
+                        Err(FileSearchError::Read(reason)) => {
+                            out.skipped_total += 1;
+                            if out.skipped.len() < skipped_limit {
+                                out.skipped.push(TextSkipped {
+                                    path: file.path.clone(),
+                                    reason,
+                                });
+                            }
+                        }
+                        Ok(None) | Err(FileSearchError::Stale) => {}
+                    }
+                }
+                if remains {
+                    break;
+                }
+            }
+        }
+        if remains {
+            next_after = out.documents.last().map(|d| d.path.clone());
+        } else if !clipped {
+            out.truncated = None;
+        }
+    }
     if stop.load(Ordering::Relaxed) {
         return Err(cancelled());
     }
@@ -418,7 +485,7 @@ pub fn search_with_policy(
     out.docs_total = out.documents.len();
     out.skipped_truncated = out.skipped_total > out.skipped.len();
     out.elapsed_ms = started.elapsed().as_millis() as u64;
-    Ok(out)
+    Ok((out, next_after))
 }
 
 #[cfg(test)]
@@ -539,6 +606,41 @@ mod tests {
         let mut p = params("x");
         p.limit_docs = Some(1);
         assert_eq!(run(dir.path(), p).truncated.as_deref(), Some("docs"));
+    }
+    #[test]
+    fn text_search_agent_pages_follow_walk_order() {
+        let dir = fixture();
+        // Совпадение в названии поднимает `c.md` внутри страницы, но не меняет курсор.
+        for (name, text) in [
+            ("a.md", "needle"),
+            ("b.md", "needle"),
+            ("c.md", "---\ntitle: needle\n---\nneedle"),
+            ("d.md", "needle"),
+            ("e.md", "пусто"),
+        ] {
+            std::fs::write(dir.path().join("docs").join(name), text).unwrap();
+        }
+        let mut p = params("needle");
+        p.limit_docs = Some(2);
+        let page = |after: Option<&str>, p: &TextSearchParams| {
+            search_agent(
+                dir.path(),
+                Path::new("docs"),
+                p,
+                &AtomicBool::new(false),
+                after,
+            )
+            .unwrap()
+        };
+        let (first, next) = page(None, &p);
+        assert_eq!(first.truncated.as_deref(), Some("docs"));
+        assert_eq!(next.as_deref(), Some("docs/b.md"));
+        let (second, next) = page(next.as_deref(), &p);
+        let paths: Vec<_> = second.documents.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(paths, ["docs/c.md", "docs/d.md"]);
+        // Дальше остался только файл без вхождений: ни курсора, ни усечения.
+        assert_eq!(next, None);
+        assert_eq!(second.truncated, None);
     }
     #[tokio::test]
     async fn text_search_worker_dispatch_without_index_and_model() {

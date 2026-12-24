@@ -31,7 +31,7 @@ beforeEach(() => {
 
 it("поздний поиск не заменяет новый; снимок сохраняет отправленные параметры", async () => {
   const requests: ((value: unknown) => void)[] = [];
-  invoke.mockImplementation((method) => method === 'text_search' ? Promise.resolve({documents:[],docs_total:0,hits_total:0,skipped:[],truncated:null,elapsed_ms:0}) : new Promise(done => requests.push(done)));
+  invoke.mockImplementation((method) => method === 'text_search' ? Promise.resolve({documents:[],docs_total:0,hits_total:0,skipped:[],truncated:null,elapsed_ms:0}) : method === 'search_cancel' ? Promise.resolve(null) : new Promise(done => requests.push(done)));
   app.query = 'первый'; const first = app.search();
   app.query = 'второй'; app.count = 7; const second = app.search();
   app.query = 'черновик'; app.count = 11;
@@ -45,7 +45,7 @@ it("поздний поиск не заменяет новый; снимок с�
 it("новый поиск убирает старую выдачу; смена проекта отклоняет поздний ответ", async () => {
   app.query = 'первый'; await app.search();
   let resolve!: (value: unknown) => void;
-  invoke.mockImplementation((method) => method === 'text_search' ? Promise.resolve({documents:[],docs_total:0,hits_total:0,skipped:[],truncated:null,elapsed_ms:0}) : new Promise(done => resolve = done));
+  invoke.mockImplementation((method) => method === 'text_search' ? Promise.resolve({documents:[],docs_total:0,hits_total:0,skipped:[],truncated:null,elapsed_ms:0}) : method === 'search_cancel' ? Promise.resolve(null) : new Promise(done => resolve = done));
   const pending = app.search();
   expect(app.results).toBeNull(); expect(app.displayed).toBeNull(); expect(app.searching).toBe(true);
   await app.select(null);

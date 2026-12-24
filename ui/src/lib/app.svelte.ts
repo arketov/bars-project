@@ -180,6 +180,8 @@ class App {
   deleteError = $state<string | null>(null);
   #epoch = 0;
   #searchId = 0;
+  /** ID обращения поиска, который ещё считает воркер. */
+  #runningSearch: string | null = null;
   /** Сообщение внизу окна: результат действия или ошибка. */
   toast = $state<{ text: string; bad: boolean } | null>(null);
   notifications = $state<Notice[]>([]);
@@ -533,6 +535,7 @@ class App {
     }
     this.searchUnsaved = [];
     this.#selectionVersion++;
+    this.#abortSearch();
     this.#searchId++;
     this.#stopSearchWait();
     this.searchCancelled = false;
@@ -675,6 +678,7 @@ class App {
     const view = this.selectionView;
     const limit = this.count;
     this.#stopSearchWait();
+    this.#abortSearch();
     this.searchCancelled = false;
     this.searching = true;
     this.searchUnsaved = [];
@@ -696,6 +700,7 @@ class App {
         return;
       }
       const { modules, files } = scope;
+      this.#runningSearch = requestId;
       const output = await call<SearchOutput>("search", {
         cwd: project.path,
         project: project.path,
@@ -730,6 +735,7 @@ class App {
       }
       if (this.searchError.kind === "model_loading") this.retrySearchLater(project.path, query);
     } finally {
+      if (this.#runningSearch === requestId) this.#runningSearch = null;
       if (searchId === this.#searchId) {
         this.#stopSearchWait();
         this.elapsedMs = Math.round(performance.now() - started);
@@ -767,9 +773,19 @@ class App {
     this.searchSeconds = 0;
   }
 
-  /** «Отменить»: окно перестаёт ждать, поздний ответ отбрасывается по номеру поиска; расчёт воркера не прерывается. */
+  /** Говорит воркеру, что ответа идущего поиска никто не ждёт. */
+  #abortSearch(): void {
+    const requestId = this.#runningSearch;
+    if (!requestId) return;
+    this.#runningSearch = null;
+    // Не получилось отменить — воркер досчитает, а ответ отбросится по номеру поиска.
+    void (async () => { try { await call("search_cancel", { request_id: requestId }); } catch { /* отмена необязательна */ } })();
+  }
+
+  /** «Отменить»: окно перестаёт ждать, поздний ответ отбрасывается по номеру поиска, воркер прерывает расчёт. */
   cancelSearch(): void {
     if (!this.searching) return;
+    this.#abortSearch();
     this.#searchId++;
     this.#stopSearchWait();
     this.searching = false;

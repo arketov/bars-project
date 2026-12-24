@@ -74,7 +74,8 @@ fn parse(id: &str) -> Option<i64> {
 }
 
 /// Публичный ID чанка документа, содержащего строку: разрешение агентского `путь:строки`
-/// (источник `like`) без поискового вызова. Путь — от корня документации или проекта.
+/// (источник `like`) без поискового вызова. Путь — от корня документации или проекта. Строка
+/// файла, не покрытая чанком, даёт ближайший следующий чанк, а без него — ближайший прежний.
 pub fn chunk_public_at_line(
     index: &Index,
     docs_root: &str,
@@ -106,49 +107,93 @@ pub fn chunk_public_at_line_in_view(
             .into_iter()
             .map(|(_, known_path)| known_path)
             .collect();
-        return Err(SearchError::InvalidParams(
+        return Err(SearchError::InvalidParams(format!(
+            "документа нет в индексе: {}",
             crate::doc_path::unknown_file_message(
                 docs_root,
                 known.iter().map(String::as_str),
                 path,
-            ),
-        ));
+            )
+        )));
     };
     let (index, offset) = match view.delta() {
         Some(delta) if delta.has_path(&stored)? => (delta, DELTA_ID_OFFSET),
         _ => (view.owner(), 0),
     };
-    let row = index
-        .conn()
-        .query_row(
-            "SELECT c.id, d.hash, d.path, c.ordinal, c.embed_hash
-             FROM chunks c JOIN documents d ON d.id = c.document_id
-             WHERE d.path = ?1 AND c.first_line <= ?2 AND c.last_line >= ?2
-             ORDER BY c.ordinal LIMIT 1",
-            rusqlite::params![stored, line],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            },
-        )
-        .optional()?;
+    let row = match chunk_row(
+        index,
+        "d.path = ?1 AND c.first_line <= ?2 AND c.last_line >= ?2 ORDER BY c.ordinal",
+        &stored,
+        line,
+    )? {
+        Some(row) => Some(row),
+        None => {
+            // Длина файла — по сохранённому тексту; дельта его не хранит, тогда по чанкам.
+            let total: i64 = match index.document_source(&stored)? {
+                Some((_, text)) => i64::try_from(text.lines().count()).unwrap_or(i64::MAX),
+                None => index.conn().query_row(
+                    "SELECT COALESCE(MAX(c.last_line), 0)
+                     FROM chunks c JOIN documents d ON d.id = c.document_id WHERE d.path = ?1",
+                    [&stored],
+                    |row| row.get(0),
+                )?,
+            };
+            if line < 1 || line > total {
+                return Err(SearchError::InvalidParams(format!(
+                    "в документе {path} нет строки {line}: в нём {total} строк"
+                )));
+            }
+            match chunk_row(
+                index,
+                "d.path = ?1 AND c.first_line > ?2 ORDER BY c.first_line, c.ordinal",
+                &stored,
+                line,
+            )? {
+                Some(row) => Some(row),
+                None => chunk_row(
+                    index,
+                    "d.path = ?1 AND c.last_line < ?2 ORDER BY c.last_line DESC, c.ordinal DESC",
+                    &stored,
+                    line,
+                )?,
+            }
+        }
+    };
     let Some((id, hash, path, ordinal, embed_hash)) = row else {
-        let last: i64 = index.conn().query_row(
-            "SELECT COALESCE(MAX(c.last_line), 0)
-             FROM chunks c JOIN documents d ON d.id = c.document_id WHERE d.path = ?1",
-            [&stored],
-            |row| row.get(0),
-        )?;
         return Err(SearchError::InvalidParams(format!(
-            "в документе {path} нет строки {line}: в нём {last} строк"
+            "в документе {path} нет проиндексированных разделов"
         )));
     };
     Ok(public_id(id + offset, &hash, &path, ordinal, &embed_hash))
+}
+
+/// Строка чанка для [`public_id`]: номер, хеш документа, путь, `ordinal`, `embed_hash`.
+type ChunkRow = (i64, String, String, i64, String);
+
+/// Первый чанк по условию и порядку `filter`; `?1` — путь документа, `?2` — строка.
+fn chunk_row(
+    index: &Index,
+    filter: &str,
+    path: &str,
+    line: i64,
+) -> Result<Option<ChunkRow>, SearchError> {
+    let sql = format!(
+        "SELECT c.id, d.hash, d.path, c.ordinal, c.embed_hash
+         FROM chunks c JOIN documents d ON d.id = c.document_id
+         WHERE {filter} LIMIT 1"
+    );
+    Ok(index
+        .conn()
+        .query_row(&sql, rusqlite::params![path, line], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .optional()?)
 }
 
 /// Самые близкие по косинусу к чанку `request.id` чанки выбранной области, без самого чанка.
@@ -236,3 +281,6 @@ pub fn similar_in_view(
         clamped,
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -24,14 +24,20 @@ pub enum Detail {
     Brief,
 }
 
-/// Продолжение дискового поиска вхождений: непрозрачная для агента связка path/offset/revision.
+/// Продолжение дискового поиска вхождений, непрозрачное для агента. Два вида: вхождения одного
+/// документа (path/offset/revision) и следующие документы (after_path/search).
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OccurrencesCursor {
     /// Путь документа от корня проекта; продолжение вхождений одного документа.
     pub path: Option<String>,
     #[serde(default)]
     pub offset: usize,
     pub revision: Option<String>,
+    /// Последний выданный документ в порядке обхода.
+    pub after_path: Option<String>,
+    /// Отпечаток запроса и области, для которых выдано продолжение списка.
+    pub search: Option<String>,
 }
 
 /// Проверяет, что префиксы области — непустые строки.

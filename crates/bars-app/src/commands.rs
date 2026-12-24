@@ -3,7 +3,9 @@
 //! Окно и воркер — один процесс, поэтому `bars_call` вызывает обработчик методов напрямую, без канала
 //! (Т-1, Т-20). Ответы и ошибки те же, что видит агент.
 
-use std::sync::{Mutex, PoisonError};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bars_protocol::{Call, INTERNAL_ERROR, Id, Request, RpcError};
 use bars_worker::handler::WorkerHandler;
@@ -44,6 +46,49 @@ pub fn keybindings_save(
     Ok(value)
 }
 
+/// Идущие поиски окна, которые можно отменить, по ID обращения.
+#[derive(Default)]
+pub struct Searches(Mutex<HashMap<String, Arc<AtomicBool>>>);
+
+impl Searches {
+    /// Регистрирует поиск на время жизни значения; без ID отменить его нечем.
+    fn start(&self, id: Option<String>) -> RunningSearch<'_> {
+        let flag = Arc::<AtomicBool>::default();
+        if let Some(id) = &id {
+            self.lock().insert(id.clone(), Arc::clone(&flag));
+        }
+        RunningSearch {
+            searches: self,
+            id,
+            flag,
+        }
+    }
+
+    fn cancel(&self, id: &str) {
+        if let Some(flag) = self.lock().get(id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+struct RunningSearch<'a> {
+    searches: &'a Searches,
+    id: Option<String>,
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for RunningSearch<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            self.searches.lock().remove(id);
+        }
+    }
+}
+
 /// Обработчик воркера: появляется, когда воркер поднят, и до того окну отвечает «запускается».
 #[derive(Default)]
 pub struct Shared {
@@ -51,6 +96,7 @@ pub struct Shared {
     handler: Mutex<Option<WorkerHandler>>,
     pub folders: crate::folders::Targets,
     pub flush: crate::flush::Flush,
+    searches: Searches,
     pub documents: crate::doc_window::Targets,
 }
 
@@ -76,6 +122,13 @@ pub async fn bars_call(
     method: String,
     mut params: Value,
 ) -> Result<Value, RpcError> {
+    // «Отменить» и новый поиск взамен идущего: не метод протокола, окно с воркером в одном процессе.
+    if method == "search_cancel" {
+        if let Some(id) = params.get("request_id").and_then(Value::as_str) {
+            state.searches.cancel(id);
+        }
+        return Ok(Value::Null);
+    }
     let handler = state
         .get()
         .ok_or_else(|| RpcError::standard(INTERNAL_ERROR, "воркер ещё запускается"))?;
@@ -119,7 +172,14 @@ pub async fn bars_call(
     } else {
         None
     };
-    let mut result = handler.dispatch_with_context(call, context).await;
+    let running = state
+        .searches
+        .start(context.request_id.clone().filter(|_| method == "search"));
+    let mut result = bars_protocol::cancellable(
+        Arc::clone(&running.flag),
+        handler.dispatch_with_context(call, context),
+    )
+    .await;
     if method == "project_observe"
         && let Ok(value) = &mut result
     {
@@ -1350,4 +1410,22 @@ pub async fn restart_app(app: AppHandle, state: State<'_, Shared>) -> Result<(),
         handler.worker().shutdown().await;
     }
     app.restart()
+}
+
+#[cfg(test)]
+mod search_cancel_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_raises_only_the_named_running_search() {
+        let searches = Searches::default();
+        let first = searches.start(Some("a".into()));
+        let second = searches.start(Some("b".into()));
+        searches.cancel("a");
+        assert!(first.flag.load(Ordering::SeqCst));
+        assert!(!second.flag.load(Ordering::SeqCst));
+        drop(first);
+        drop(second);
+        assert!(searches.lock().is_empty());
+    }
 }

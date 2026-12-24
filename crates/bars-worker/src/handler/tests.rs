@@ -959,6 +959,50 @@ async fn window_methods_are_closed_on_the_channel() {
     assert_eq!(error.code, METHOD_NOT_FOUND);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_search_answers_cancelled_without_touching_the_model() {
+    let home = TempDir::new().unwrap();
+    let projects = TempDir::new().unwrap();
+    let root = projects.path().join("alpha");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(root.join("docs/a.md"), "# Альфа\n\nТекст про индексацию.\n").unwrap();
+    let provider = FakeProvider::new("m1");
+    let worker = crate::worker::Worker::start(
+        WorkerConfig::new(home.path().to_path_buf()).without_graph_pause(),
+        provider.clone(),
+    )
+    .unwrap();
+    let handler = crate::handler::WorkerHandler::new(worker.clone());
+    worker.register(&root).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let status = worker.status(&root).unwrap();
+        if worker.is_idle() && status.state == ProjectState::Ready && status.pending == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "индекс не готов");
+    }
+    let calls = || {
+        provider
+            .counters
+            .embed_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let before = calls();
+
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let error = bars_protocol::cancellable(
+        cancelled,
+        handler.dispatch(Call::Search(search(&root, "индексацию"))),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.kind(), Some(ErrorKind::Cancelled));
+    assert_eq!(calls(), before);
+}
+
 /// Окно вызывает обработчик напрямую, без канала.
 #[tokio::test(flavor = "multi_thread")]
 async fn window_gets_activity_tree_and_pause_from_the_handler() {

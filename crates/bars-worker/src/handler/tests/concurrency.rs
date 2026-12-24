@@ -88,7 +88,10 @@ async fn full_rebuild_keeps_status_window_controls_and_full_ipc_search_responsiv
     )
     .unwrap();
     let handler = crate::handler::WorkerHandler::new(worker.clone());
-    let endpoint = Endpoint::named("iss16-concurrency");
+    let endpoint = Endpoint::named(&format!(
+        "iss16-concurrency-{}",
+        home.path().file_name().unwrap().to_string_lossy()
+    ));
     let server = tokio::spawn(crate::ipc::run_server(
         crate::ipc::bind(&endpoint).unwrap(),
         Arc::new(handler.clone()),

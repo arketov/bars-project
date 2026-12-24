@@ -11,8 +11,13 @@ import { call, copyText, documentAction, folderAction, folderTarget } from './ap
 import { documentTargets } from './link-picker';
 import type { SearchOutput } from './types';
 import { panelTitles, type PanelKind } from './workspace-layout';
+import { isBusy, type AuditKind } from './audits';
 import type { Choice, More } from './CommandPalette.svelte';
 type Kind = Exclude<PanelKind,'document'>;
+/** Команды, чьи обработчики регистрирует сам открытый документ. */
+const documentCommands = ['document.find','document.preview','document.outline','document.links','document.save','document.syntaxHelp'];
+const panelCommand = (id:string) => id.startsWith('graph.') || documentCommands.includes(id);
+const auditKinds: Record<string,AuditKind> = {'audit.run.links':'broken_links','audit.run.duplicates':'duplicates','audit.run.contradictions':'contradictions'};
 type Target = { project:string|null; docsRoot:string; panel?:string; element:HTMLElement|null; path?:string; line?:number; folder?:boolean; adapters: Map<string,{adapter:Adapter;identity:string|number|undefined}> };
 export interface WorkspaceCommands {
   api: DockviewApi;
@@ -33,10 +38,10 @@ export function workspaceCommands(options:WorkspaceCommands) {
     for(const c of catalog) {const adapter=adapterFor(c.id,element);if(adapter)adapters.set(c.id,{adapter,identity:adapter.identity?.()});}
     return {project:app.current,docsRoot:app.docsRoot,panel:panel?.id,element,path:doc?.path??folder?.path,line:doc?.line,folder:!doc&&!!folder,adapters};
   }
-  /** «Найти в документе» без фокуса в документе (палитра) берёт документ активной вкладки. */
-  function documentFind(target:Target):Adapter|undefined {
+  /** Команда документа или графа без фокуса в нём (палитра) берёт документ или граф активной вкладки. */
+  function panelAdapter(id:string,target:Target):Adapter|undefined {
     const panel=target.panel?api.getPanel(target.panel):undefined;
-    return target.adapters.get('document.find')?.adapter ?? adapterFor('document.find', panel?.view?.content.element.querySelector<HTMLElement>('section.document')??null);
+    return target.adapters.get(id)?.adapter ?? adapterFor(id, panel?.view?.content.element.querySelector<HTMLElement>(id.startsWith('graph.')?'.pgw':'section.document')??null);
   }
   function reason(id:string,target:Target):string|undefined {
     const command=catalog.find(c=>c.id===id)!;
@@ -47,7 +52,12 @@ export function workspaceCommands(options:WorkspaceCommands) {
     const captured=target.adapters.get(id);
     if(captured) { const {adapter,identity}=captured; if(!adapter.element.isConnected||adapterFor(id,target.element)!==adapter||identity!==adapter.identity?.())return 'Цель уже изменилась'; return adapter.reason(); }
     if (['commands.open','search.open','search.main','settings.open','settings.keybindings','project.add','project.choose','panel.open','layout.reset','notifications.readAll','notifications.clear','notifications.open','search.scope','search.scopeClear','search.options'].includes(id)||id.startsWith('panel.open.')) return;
-    if (id==='document.find') { const adapter=documentFind(target); return adapter?adapter.reason():'Откройте документ'; }
+    if (panelCommand(id)) { const adapter=panelAdapter(id,target); return adapter?adapter.reason():id.startsWith('graph.')?'Откройте вкладку «Граф»':'Откройте документ'; }
+    if (auditKinds[id]) {
+      if (!app.current) return 'Проект не выбран';
+      const audit=app.audits.summary(auditKinds[id]);
+      return app.audits.busy?'Операция выполняется':audit&&isBusy(audit)?'Аудит уже идёт':undefined;
+    }
     if (id==='document.open') return app.current?undefined:'Проект не выбран';
     if (id==='document.newWindow') return target.path&&!target.folder?undefined:'Выберите документ';
     if (id.startsWith('project.')) return app.current?undefined:'Проект не выбран';
@@ -92,9 +102,10 @@ export function workspaceCommands(options:WorkspaceCommands) {
   }
   async function execute(id:string,target=capture()) {
     const unavailable=reason(id,target); if(unavailable) { app.flash(unavailable,true); return; }
-    const adapter=id==='document.find'?documentFind(target):target.adapters.get(id)?.adapter;
+    const adapter=panelCommand(id)?panelAdapter(id,target):target.adapters.get(id)?.adapter;
     if(adapter) { if(!adapter.element.isConnected) {app.flash('Цель уже удалена',true);return;} await adapter.run(); return; }
     if(id==='commands.open') {show(target);return;}
+    if(auditKinds[id]) {options.open('audits');await app.audits.run(auditKinds[id]);return;}
     if(id==='search.open') {options.search();return;}
     if(id==='search.main') {app.openSearch(); options.open('search'); await tick(); host.querySelector<HTMLElement>('textarea')?.focus();return;}
     if(id==='settings.open'||id==='settings.keybindings') {options.open('settings'); app.openSettings(id==='settings.keybindings'?'keybindings':'models');return;}
@@ -155,8 +166,8 @@ export function workspaceCommands(options:WorkspaceCommands) {
     if(modal&&(palette.isOpen()||!['search.open','commands.open'].includes(command.id)||modal.getAttribute('aria-label')!=='Глобальный поиск'))return;
     if(document.querySelector('[role="menu"]'))return;
     const target=capture();if(reason(command.id,target))return;
-    // Клавиша поиска в документе не перехватывается, пока фокус не в документе и не на его вкладке.
-    if(command.id==='document.find'&&!target.adapters.has(command.id)&&!target.element?.closest('[role="tab"]'))return;
+    // Клавиша команды документа или графа не перехватывается, пока фокус не в нём и не на его вкладке.
+    if(panelCommand(command.id)&&!target.adapters.has(command.id)&&!target.element?.closest('[role="tab"]'))return;
     event.preventDefault();event.stopImmediatePropagation();void execute(command.id,target).catch(e=>app.flash(String(e),true));
   }
   window.addEventListener('keydown',route);window.addEventListener('compositionstart',start);window.addEventListener('compositionend',end);

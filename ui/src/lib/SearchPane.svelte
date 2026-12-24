@@ -208,7 +208,7 @@
           <p class="muted searching">
             <span role="status">Ищем…</span>
             {#if app.searchSeconds >= 2}<span aria-hidden="true">{app.searchSeconds} с</span>{/if}
-            <button class="ghost sm" title="Окно перестанет ждать ответ. Уже начатый расчёт может довершиться в фоне." onclick={() => app.cancelSearch()}>Отменить</button>
+            <button class="ghost sm" title="Поиск прекратится. Уже начатый шаг модели может довершиться в фоне." onclick={() => app.cancelSearch()}>Отменить</button>
           </p>
           {#if app.waitingModel}
             <Banner

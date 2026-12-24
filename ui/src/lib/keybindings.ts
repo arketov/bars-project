@@ -8,6 +8,8 @@ export interface Profile { version: number; revision: number; platforms: Partial
 export interface Snapshot { profile: Profile; error: string | null; recovery: string | null }
 export interface Command { id: string; title: string; context: Context; category: string; shortcut?: string; future?: string }
 const commands: Command[] = [];
+/** Команда есть в каталоге, а функции в окне ещё нет: её видно с этой причиной, клавиша не перехватывается. */
+const TODO = 'Ещё не сделано';
 function add(context: Context, category: string, rows: [string, string, string?, string?][]) {
   for (const [id, title, shortcut, future] of rows) commands.push({ id, title, context, category, shortcut, future });
 }
@@ -25,9 +27,9 @@ add('panel', 'Вкладки', [
   ['tab.close', 'Закрыть вкладку', 'Mod+KeyW'], ['tab.closeOthers', 'Закрыть другие вкладки'], ['tab.closeRight', 'Закрыть вкладки справа'], ['tab.move', 'Переместить вкладку…', 'Mod+Shift+KeyM'], ['panel.resize', 'Изменить размер группы…'],
 ]);
 add('document', 'Документ', [
-  ['document.newWindow', 'Открыть документ в новом окне'], ['document.preview', 'Исходный текст / рендер', 'Mod+Shift+KeyE', 'Этап 3.4'],
-  ['document.outline', 'Показать / скрыть структуру', '', 'Этап 3.4'], ['document.links', 'Входящие / исходящие ссылки', '', 'Этап 3.5'],
-  ['document.find', 'Найти в документе', 'Mod+KeyF'], ['document.save', 'Сохранить сейчас', 'Mod+KeyS', 'Этап 3.4'], ['document.syntaxHelp', 'Шпаргалка Markdown', '', 'Этап 3.4'],
+  ['document.newWindow', 'Открыть документ в новом окне'], ['document.preview', 'Исходный текст / рендер', 'Mod+Shift+KeyE'],
+  ['document.outline', 'Показать / скрыть структуру'], ['document.links', 'Входящие / исходящие ссылки'],
+  ['document.find', 'Найти в документе', 'Mod+KeyF'], ['document.save', 'Сохранить сейчас', 'Mod+KeyS'], ['document.syntaxHelp', 'Шпаргалка Markdown'],
 ]);
 add('document', 'Ссылки и структура', [
   ['link.copy', 'Скопировать ссылку'], ['link.createTarget', 'Создать документ по ссылке'],
@@ -41,19 +43,19 @@ add('target', 'Файл и папка', [
   ['target.rename', 'Переименовать', 'F2'], ['target.move', 'Переместить'], ['target.delete', 'Удалить', 'Delete'],
   ['target.style', 'Цвет и иконка'], ['target.checkIndex', uiLabel("action", "checkProject").text], ['target.openExternal', 'Открыть в программе…'],
 ]);
-add('window', 'Проект', [['project.create', 'Создать проект', '', 'Этап 3.3.2']]);
+add('window', 'Проект', [['project.create', 'Создать проект', '', TODO]]);
 add('topics', 'Новые темы', [['topics.copyQuery', 'Скопировать исходный запрос'], ['topics.rename', 'Переименовать тему'], ['topics.delete', 'Удалить тему']]);
 add('notification', 'Уведомления', [['notification.details', 'Подробности уведомления'], ['notification.retry', 'Повторить операцию']]);
 add('window', 'Уведомления', [['notifications.readAll', 'Прочитать уведомления'], ['notifications.clear', 'Очистить завершённые уведомления']]);
 add('mcp', 'MCP', [['mcp.details', 'Подробности вызова MCP'], ['mcp.clear', 'Очистить историю MCP']]);
 add('logs', 'Логи', [['logs.refresh', 'Обновить журнал'], ['logs.copy', 'Скопировать журнал'], ['logs.reveal', 'Открыть папку логов']]);
 add('indexing', 'Индексация', [['indexing.details', 'Подробности задания']]);
-add('window', 'Аудиты', ['links|ссылок', 'duplicates|дублей', 'contradictions|противоречий', 'topics|новых тем'].map(row => { const [id, title] = row.split('|'); return [`audit.run.${id}`, `Аудит ${title}`, '', 'Этап 3.8']; }));
+add('window', 'Аудиты', ['links|ссылок', 'duplicates|дублей', 'contradictions|противоречий', 'topics|новых тем'].map(row => { const [id, title] = row.split('|'); return [`audit.run.${id}`, `Аудит ${title}`, '', id === 'topics' ? TODO : undefined]; }));
 add('editor', 'Редактор', [
   ['editor.bold', 'Жирный', 'Mod+KeyB'], ['editor.italic', 'Курсив', 'Mod+KeyI'], ['editor.link', 'Ссылка на документ', 'Mod+KeyK'],
   ...['heading1|Заголовок 1', 'heading2|Заголовок 2', 'heading3|Заголовок 3', 'code|Строчный код', 'codeBlock|Блок кода', 'bulletList|Маркированный список', 'numberedList|Нумерованный список', 'task|Задача', 'quote|Цитата', 'table|Таблица'].map(row => { const [id, title] = row.split('|'); return [`editor.${id}`, title] as [string, string]; }),
 ].map(row => [row[0], row[1], row[2]]));
-add('graph', 'Граф', ['view|Выбрать вид графа', 'filters|Фильтры графа', 'find|Найти узел', 'more|Следующая порция', 'source|Открыть источник', 'inspect|Инспектор', 'expand|Раскрыть документ', 'collapse|Свернуть документ', 'local|Локальный граф', 'project|Граф проекта', 'query|Граф запроса', 'pathStart|Первая вершина пути', 'pathEnd|Вторая вершина пути', 'pathNext|Следующий путь', 'pathPrevious|Предыдущий путь', 'impact|Влияние изменения', 'scope|Подграф как область поиска', 'context|Пакет контекста', 'pin|Закрепить узел', 'motion|Остановить движение', 'zoomIn|Увеличить граф', 'zoomOut|Уменьшить граф', 'fit|Уместить граф', 'pan|Перемещение камеры', 'list|Список графа', 'legend|Легенда'].map(row => { const [id, title] = row.split('|'); return [`graph.${id}`, title, '', 'Блок 2']; }));
+add('graph', 'Граф', ['view|Выбрать вид графа', 'filters|Фильтры графа', 'find|Найти узел', 'more|Следующая порция', 'source|Открыть источник', 'inspect|Инспектор', 'expand|Раскрыть документ', 'collapse|Свернуть документ', 'local|Локальный граф', 'project|Граф проекта', 'query|Граф запроса', 'pathStart|Первая вершина пути', 'pathEnd|Вторая вершина пути', 'pathNext|Следующий путь', 'pathPrevious|Предыдущий путь', 'impact|Влияние изменения', 'scope|Подграф как область поиска', 'context|Пакет контекста', 'pin|Закрепить узел', 'motion|Остановить движение', 'zoomIn|Увеличить граф', 'zoomOut|Уменьшить граф', 'fit|Уместить граф', 'pan|Перемещение камеры', 'list|Список графа', 'legend|Легенда'].map(row => { const [id, title] = row.split('|'); return [`graph.${id}`, title, '', ['view', 'filters', 'pan'].includes(id) ? TODO : undefined]; }));
 export const catalog: readonly Command[] = commands;
 export const platform: Platform = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? 'macos' : 'windows';
 export function defaultBinding(command: Command, os: Platform): Binding | null {

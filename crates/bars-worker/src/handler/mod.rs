@@ -437,6 +437,13 @@ impl WorkerHandler {
         RpcError,
     > {
         let search_started = std::time::Instant::now();
+        // Проверка знаний пишет исход в карточку темы и доводится до конца: отменяется только поиск,
+        // ответ которого некуда отдать.
+        let cancel: Arc<std::sync::atomic::AtomicBool> = if require_rerank {
+            Arc::default()
+        } else {
+            bars_protocol::cancel_flag()
+        };
         let (project, view) = self.usable_view(&params.target)?;
         let status = self.worker.status(&project).map_err(worker_error)?;
         if status.state == ProjectState::ReindexRequired {
@@ -480,6 +487,7 @@ impl WorkerHandler {
         let mut rerank_requested = false;
         let models_started = std::time::Instant::now();
         loop {
+            check_cancelled(&cancel, search_started)?;
             match self
                 .worker
                 .models()
@@ -539,6 +547,7 @@ impl WorkerHandler {
         if settings.rerank.enabled {
             // Как и embed: скачанную модель, которая грузится в память, ждём до общего предела.
             let readiness = loop {
+                check_cancelled(&cancel, search_started)?;
                 match self.worker.models().rerank_readiness(&settings) {
                     Readiness::Loading { percent }
                         if percent >= 100 && tokio::time::Instant::now() < deadline =>
@@ -611,8 +620,11 @@ impl WorkerHandler {
         let graph_requested = graph_budgets.is_some();
         let datasets = self.graph_cache.clone();
         let excluded_cache = self.wt_excluded.clone();
+        check_cancelled(&cancel, search_started)?;
+        let search_cancel = Arc::clone(&cancel);
         let response = tokio::task::spawn_blocking(move || {
             let _gate = gate;
+            let _cancel = bars_core::search::cancel_scope(search_cancel);
             let index = Index::open_read_only(&index_path(&project))?;
             // Вид worktree: индекс владельца без исключённых путей и дельта. Не открылась дельта —
             // ответ по владельцу с пометкой об ошибке.
@@ -769,7 +781,10 @@ impl WorkerHandler {
         })
         .await
         .map_err(internal)?
-        .map_err(search_error)?;
+        .map_err(|error| match error {
+            bars_core::search::SearchError::Cancelled => cancelled_search(search_started),
+            other => search_error(other),
+        })?;
         let (mut response, related, fallback, wt_stats, wt_open_error, mut stages) = response;
         stages.core = response.timings;
         let rerank_failed = response.rerank_error.is_some();
@@ -838,6 +853,7 @@ impl WorkerHandler {
             context.purpose,
         );
         if let Some((generation, event_id, space, text, scope, project)) = topic_source
+            && !cancel.load(std::sync::atomic::Ordering::SeqCst)
             && semantic
             && output.results.is_empty()
             && related.is_none()
@@ -1880,7 +1896,10 @@ impl WorkerHandler {
             )),
             Call::Search(params) => {
                 let result = self.search(params).await;
-                if let Err(error) = &result {
+                // Отменённый поиск уже записан в журнал уровнем debug: это не отказ.
+                if let Err(error) = &result
+                    && error.kind() != Some(ErrorKind::Cancelled)
+                {
                     log::warn!(
                         "Поиск не выполнен: код {}; подробности — в ответе поиска",
                         error.code
@@ -2050,6 +2069,22 @@ impl bars_protocol::Handler for WorkerHandler {
         self.handle_plain(_client, call).await
     }
 }
+/// Ответ отменённого поиска: клиент закрыл канал или окно его отменило.
+fn cancelled_search(started: std::time::Instant) -> RpcError {
+    log::debug!("{}", search_log::cancelled_line(started.elapsed()));
+    RpcError::bars(ErrorKind::Cancelled, "поиск отменён: ответа никто не ждёт")
+}
+
+fn check_cancelled(
+    cancel: &std::sync::atomic::AtomicBool,
+    started: std::time::Instant,
+) -> Result<(), RpcError> {
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(cancelled_search(started));
+    }
+    Ok(())
+}
+
 fn internal(error: impl std::fmt::Display) -> RpcError {
     RpcError::standard(INTERNAL_ERROR, error.to_string())
 }

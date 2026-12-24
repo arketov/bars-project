@@ -166,12 +166,40 @@
     if (!source) { source = true; await tick(); }
     editor?.openSearch();
   }
-  const findCommand = { "document.find": { run: findInDocument, reason: () => doc && !doc.missing ? undefined : "Документ ещё не открыт" } };
+  /** «Исходный текст / рендер»: кнопка с глазом и команда; правки при переключении записываются. */
+  async function togglePreview() {
+    // Редактор и рендер сменяют друг друга в DOM: без возврата фокуса следующая клавиша ушла бы мимо документа.
+    const focused = section.contains(document.activeElement);
+    source = !source;
+    void buffer?.save();
+    await tick();
+    if (focused && !section.contains(document.activeElement)) section.focus({ preventScroll: true });
+  }
+  /** «Сохранить сейчас»: после ошибки записи — повтор. */
+  function saveNow() { return buffer?.status === "error" ? buffer.retry() : buffer?.save(); }
+  /** Шпаргалка относится к исходному тексту: из рендера сначала показывается он. */
+  function toggleCheat() { cheat = !(source && cheat); source = true; }
+  const ready = () => doc && !doc.missing ? undefined : "Документ ещё не открыт";
+  const saveReason = () => !buffer ? "Документ ещё не открыт"
+    : buffer.status === "readonly" ? "Только чтение"
+    : buffer.status === "conflict" || buffer.status === "deleted" ? "Сначала выберите, что делать с правками"
+    : undefined;
+  const documentCommands: Record<string, { run: () => void | Promise<void>; reason: () => string | undefined }> = {
+    "document.find": { run: findInDocument, reason: ready },
+    "document.preview": { run: togglePreview, reason: ready },
+    "document.outline": { run: () => showOutline(!outline), reason: ready },
+    "document.links": { run: () => { backlinksOpen = !backlinksOpen; }, reason: () => ready() ?? (view.wt ? "У копии worktree список ссылок не читается" : undefined) },
+    "document.save": { run: saveNow, reason: saveReason },
+    "document.syntaxHelp": { run: toggleCheat, reason: ready },
+  };
   // Клавишу обрабатывает сам документ: так она работает и в отдельном окне, где нет маршрута команд.
-  function findKey(event: KeyboardEvent) {
-    if (event.defaultPrevented || keybindings.recording || keybindings.match(event)?.id !== "document.find") return;
+  function commandKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.repeat || keybindings.recording) return;
+    const id = keybindings.match(event)?.id;
+    const command = id ? documentCommands[id] : undefined;
+    if (!command || command.reason()) return;
     event.preventDefault();
-    void findInDocument();
+    void command.run();
   }
   function goToHeading(line: number) { source = true; void tick().then(() => scroll(line)); }
   /** Команды строки структуры (меню и список действий): переход и ссылка `[[Документ#Заголовок]]`. */
@@ -193,11 +221,11 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions: клавиши всплывают из редактора и элементов документа. -->
-<section class="document" bind:this={section} bind:clientWidth={width} tabindex="-1" onkeydown={findKey} use:commandAdapter={findCommand} aria-label={hit.title} data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
+<section class="document" bind:this={section} bind:clientWidth={width} tabindex="-1" onkeydown={commandKey} use:commandAdapter={documentCommands} aria-label={hit.title} data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
   <header data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "header"}><div><b>{doc?.title ?? hit.title}</b>{#if view.wt}<span class="wt-tag" data-testid="worktree-tag">worktree · {view.wt}</span>{/if}<small>{hit.path}</small></div>
     {#if status}<span class="status" role="status" data-status={buffer?.status}>{status}</span>{/if}
     {#if source && buffer && buffer.status !== "readonly"}<button class="tool-toggle" title="Панель разметки" aria-label="Панель разметки" aria-pressed={toolbar} onclick={toggleToolbar}>Aa</button>{/if}
-    <button title={source ? "Показать рендер" : "Показать исходник"} aria-label="Исходник / рендер" aria-pressed={source} onclick={() => { source = !source; void buffer?.save(); }}><Icon name="eye" size={15} /></button>
+    <button title={source ? "Показать рендер" : "Показать исходник"} aria-label="Исходник / рендер" aria-pressed={source} onclick={togglePreview}><Icon name="eye" size={15} /></button>
   </header>
   {#if view.wt}<p class="banner wt-note" role="note">Документ открыт из worktree «{view.wt}»: сохраняется в файл этой копии.</p>{/if}
   {#if error}<p role="alert">Не удалось прочитать документ: {error}</p>
@@ -224,8 +252,8 @@
         {#each helpers as [id, text, style]}<button class={style} title={helperTitle(id)} aria-label={helperTitle(id)} onmousedown={(e) => e.preventDefault()} onclick={() => helper(id)}>{text}</button>{/each}
         <button class="help" title="Шпаргалка по синтаксису" aria-label="Шпаргалка по синтаксису" aria-expanded={cheat} onmousedown={(e) => e.preventDefault()} onclick={() => cheat = !cheat}>?</button>
       </div>
-      {#if cheat}<div class="cheat" role="note"><code># Заголовок</code> · <code>**жирный**</code> · <code>*курсив*</code> · <code>`код`</code> · <code>- пункт</code> · <code>1. пункт</code> · <code>- [ ] задача</code> · <code>&gt; цитата</code> · <code>[текст](путь.md)</code> · <code>| а | б |</code> — таблица; <code>Tab</code> переходит по ячейкам, <code>Enter</code> продолжает список.</div>{/if}
     {/if}
+    {#if source && cheat}<div class="cheat" role="note"><code># Заголовок</code> · <code>**жирный**</code> · <code>*курсив*</code> · <code>`код`</code> · <code>- пункт</code> · <code>1. пункт</code> · <code>- [ ] задача</code> · <code>&gt; цитата</code> · <code>[текст](путь.md)</code> · <code>| а | б |</code> — таблица; <code>Tab</code> переходит по ячейкам, <code>Enter</code> продолжает список. <button aria-label="Скрыть шпаргалку" onclick={() => cheat = false}>×</button></div>{/if}
     <div class="body" class:editing={source} bind:this={body} data-document-path={hit.path} data-menu-kind={view.wt ? (source ? "editor" : undefined) : source ? "editor" : "file"} data-menu-place={view.wt ? (source ? "editor" : undefined) : source ? "editor" : "render"}>
       {#if source}<Editor bind:this={editor} text={text} historyVersion={buffer?.historyVersion ?? 0} links={() => linkTargets(app.tree, app.docsRoot)} semantic={semanticLinks} readonly={!buffer || buffer.status === "readonly" || buffer.status === "loading"} hit={range} oninput={(value) => { found = null; buffer?.edit(value); }} />
       {:else}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions --><div class="md" onclick={followLink}>{@html html}</div>{/if}
@@ -267,7 +295,7 @@
   .tools { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 8px; border-bottom: 1px solid var(--line); }
   .tools button { min-width: 26px; font-size: 12px; } .tools .bold { font-weight: 700; } .tools .italic { font-style: italic; }
   .tool-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); } .tool-toggle { font-size: 11px; }
-  .cheat { padding: 6px 10px; font-size: 11.5px; line-height: 1.7; background: var(--panel-2); border-bottom: 1px solid var(--line); } .cheat code { font: 11px var(--mono); }
+  .cheat { padding: 6px 10px; font-size: 11.5px; line-height: 1.7; background: var(--panel-2); border-bottom: 1px solid var(--line); } .cheat code { font: 11px var(--mono); } .cheat button { float: right; }
   .status { font-size: 11px; color: var(--muted); white-space: nowrap; } .status[data-status="error"], .status[data-status="conflict"] { color: var(--danger, #b3261e); }
   .banner { margin: 0; padding: 6px 10px; font-size: 11.5px; background: var(--accent-soft); border-bottom: 1px solid var(--line); } .banner button { color: var(--accent-text); text-decoration: underline; }
   .md { font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; } .md :global(h1) { font-size: 14px; } .md :global(h2), .md :global(h3) { font-size: 13px; }

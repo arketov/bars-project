@@ -709,3 +709,40 @@ it("подграф: «Очистить» снимает отметки; запр
   await settle();
   expect(strip("Подграф")).toBeNull();
 });
+
+it("узел документа в списке графа размечен как строка дерева и получает меню файла", async () => {
+  app.tree = buildTree(documents, "docs");
+  app.docsRoot = "docs";
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  target.querySelector<HTMLButtonElement>('[aria-label="Показать списком"]')?.click();
+  await settle();
+  const row = target.querySelector<HTMLElement>('[aria-label="Узлы графа"] button')!;
+  expect(row.dataset.menuKind).toBe("file");
+  expect(row.dataset.treeKind).toBe("file");
+  expect(row.dataset.documentPath).toMatch(/^docs\//);
+  expect(row.dataset.treeNode).toBeTruthy();
+});
+
+it("Shift+F10 на карте открывает меню выбранного документа, без выбора — нет", async () => {
+  const context = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (store, key) => (key in store ? store[key] : () => ({ width: 0, addColorStop() {} })),
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  app.tree = buildTree(documents, "docs");
+  app.docsRoot = "docs";
+  component = mount(PhysicalGraph, { target });
+  await settle();
+  const canvas = target.querySelector("canvas")!;
+  const seen: (string | undefined)[] = [];
+  const listen = (event: Event) => seen.push((event.target as HTMLElement).dataset.documentPath);
+  window.addEventListener("contextmenu", listen);
+  const press = (init: KeyboardEventInit) => { canvas.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); flushSync(); };
+  press({ key: "F10", shiftKey: true });
+  expect(seen).toEqual([]);
+  press({ key: "ArrowRight" });
+  press({ key: "F10", shiftKey: true });
+  window.removeEventListener("contextmenu", listen);
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toMatch(/^docs\//);
+});

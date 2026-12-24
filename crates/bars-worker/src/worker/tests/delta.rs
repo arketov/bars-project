@@ -254,6 +254,35 @@ async fn project_deletion_removes_the_delta_folder() {
     worker.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn worktree_without_docs_folder_leaves_no_delta_until_the_folder_appears() {
+    let env = Env::new();
+    let (main, work) = repo_with_worktree(&env);
+    fs::remove_dir_all(work.join("docs")).unwrap();
+    let worker = env.start();
+    worker.register(&main).unwrap();
+    idle(&worker).await;
+    assert!(worker.ensure_worktree_delta(&main, "feat-x"));
+    wait_until("дельты нет", || {
+        delta_state(&worker, &main) == DeltaState::None && worker.is_idle()
+    })
+    .await;
+    assert!(!delta::delta_dir(&main, "feat-x").exists());
+    check_deltas(&worker).await;
+    assert!(
+        worker.is_idle(),
+        "оставшейся папки нет: проверка заданий не ставит"
+    );
+
+    // Корень документации появился: следующее обращение строит дельту.
+    fs::create_dir_all(work.join("docs")).unwrap();
+    fs::copy(main.join("docs/a.md"), work.join("docs/a.md")).unwrap();
+    assert!(worker.ensure_worktree_delta(&main, "feat-x"));
+    built(&worker, &main).await;
+    assert!(delta_file(&main).is_file());
+    worker.shutdown().await;
+}
+
 /// Часовая проверка и проверка старта: блокирующее тело, как в таймере воркера.
 async fn check_deltas(worker: &Worker) {
     let inner = worker.inner.clone();

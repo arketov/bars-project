@@ -438,6 +438,19 @@ impl Inner {
             Err(error) => return Outcome::Failed(error.to_string()),
         };
         let index_settings = settings.index_settings();
+        // Без папки корня документации сверять нечего, а повтор той же ошибки бесконечен: пустая
+        // дельта удаляется, и без обращения к worktree задание не ставится.
+        if docs_folder_missing(&linked.view_root.join(&index_settings.docs_root)) {
+            log::info!(
+                "Дельта worktree «{name}» проекта {} не строится: в worktree нет папки корня \
+                 документации",
+                owner.display()
+            );
+            return match remove_delta(owner, name) {
+                Ok(()) => Outcome::Dropped,
+                Err(error) => Outcome::Failed(format!("дельта не удалена: {error}")),
+            };
+        }
         let view = GateOwner {
             gate,
             handle: self.handle.clone(),
@@ -727,6 +740,15 @@ fn delta_mismatch(
         Ok(DeltaCheck::Mismatch(reason)) => Some(reason),
         Ok(_) => None,
         Err(error) => Some(format!("метаданные дельты не читаются: {error}")),
+    }
+}
+
+/// Папки корня документации точно нет: путь не существует или это не папка. Другая ошибка
+/// чтения сюда не относится — сверка сообщит о ней и повторится.
+fn docs_folder_missing(docs: &Path) -> bool {
+    match fs::metadata(docs) {
+        Ok(metadata) => !metadata.is_dir(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
 }
 

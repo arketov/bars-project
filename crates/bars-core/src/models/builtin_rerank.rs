@@ -159,13 +159,27 @@ impl Reranker for BuiltinReranker {
         if documents.is_empty() {
             return Ok(Vec::new());
         }
-        // fastembed возвращает результаты по убыванию оценки; `index` — место документа во входе.
-        let results = loop {
+        // Пачки подаются по одной: между ними брошенный поиск освобождает модель. fastembed дополняет
+        // тексты внутри пачки, поэтому оценки те же, что при подаче всех пар сразу.
+        // Результаты пачки идут по убыванию оценки; `index` — место документа в пачке.
+        let mut results = Vec::with_capacity(documents.len());
+        let mut start = 0;
+        while start < documents.len() {
+            if crate::search::is_cancelled() {
+                return Err(RerankError::Rerank("поиск отменён".into()));
+            }
+            let end = documents.len().min(start + self.batch_size);
             match self
                 .model
-                .rerank(query, documents, false, Some(self.batch_size))
+                .rerank(query, &documents[start..end], false, Some(self.batch_size))
             {
-                Ok(results) => break results,
+                Ok(part) => {
+                    results.extend(part.into_iter().map(|mut result| {
+                        result.index += start;
+                        result
+                    }));
+                    start = end;
+                }
                 Err(error) => {
                     let message = error.to_string();
                     let Some(batch) = smaller_batch(self.device, self.batch_size, &message) else {
@@ -178,7 +192,7 @@ impl Reranker for BuiltinReranker {
                     self.batch_size = batch;
                 }
             }
-        };
+        }
         if results.len() != documents.len() {
             return Err(RerankError::Count {
                 expected: documents.len(),

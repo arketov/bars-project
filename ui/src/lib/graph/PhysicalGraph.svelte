@@ -20,6 +20,8 @@
   import { LOCAL_LIMITS, LOCAL_MAX_DEPTH, PATH_MAX_HOPS, adjacency, localGraph, mapPaths, type MapPath } from "./navigation";
   import { linkTitle, loadLinks, type IncomingLink } from "../document-links";
   import { graphScope } from "../graph-scope.svelte";
+  import { commandAdapter } from "../command-adapters";
+  import { findDocumentNode } from "../tree";
   import { FORCE_RANGE, defaultSettings, loadSettings, saveSettings, type PanelKind, type PanelSettings } from "./settings";
   import { INITIAL_LIMITS, MAX_LIMITS, PORTION, SliceStore, emptySlice, type Limits, type Slice } from "./slice";
   import { DEFAULT_DEPTH, MAX_DEPTH, QUERY_BUDGET, QUERY_MAX, acceptQuerySlice, queryRequest, shapeQuery, type QueryBuild, type QueryInfo, type QueryInput, type RetrievalKind, type ScoreKind } from "./query";
@@ -28,6 +30,7 @@
 
   let host: HTMLDivElement;
   let stage: HTMLDivElement;
+  let menuAnchor: HTMLSpanElement;
   let canvas = $state<HTMLCanvasElement | null>(null);
   let mini = $state(false);
   let mounted = $state(false);
@@ -757,7 +760,57 @@
     return best ? best.index : null;
   }
 
+  /** Узел дерева документа карты; раздел, запрос, неразрешённая ссылка и документ вне дерева файлового меню не имеют. */
+  function fileNode(index: number) {
+    const n = slice.nodes[index];
+    return n?.kind === "document" && !n.ghost ? findDocumentNode(app.tree, n.path) : undefined;
+  }
+
+  /** Меню файла дерева для документа карты: якорь в точке нажатия размечается как строка дерева, и меню открывает общий ContextMenu. */
+  function openFileMenu(index: number, clientX: number, clientY: number): boolean {
+    const node = fileNode(index);
+    if (!node?.documentPath) return false;
+    tip = null;
+    Object.assign(menuAnchor.dataset, { menuKind: "file", menuPlace: "tree", documentPath: node.documentPath, treeNode: node.path, treeKind: node.kind });
+    const r = stage.getBoundingClientRect();
+    menuAnchor.style.left = `${clientX - r.left}px`;
+    menuAnchor.style.top = `${clientY - r.top}px`;
+    menuAnchor.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
+    return true;
+  }
+
+  /** Слушатель на самом холсте: он срабатывает раньше общего меню окна. Пустое место и не-документы идут прежним путём. */
+  function fileMenu(element: HTMLCanvasElement) {
+    const onMenu = (event: MouseEvent) => {
+      const r = element.getBoundingClientRect();
+      const target = hit(event.clientX - r.left, event.clientY - r.top);
+      if (target?.type !== "node" || !openFileMenu(target.index, event.clientX, event.clientY)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    element.addEventListener("contextmenu", onMenu);
+    return { destroy: () => element.removeEventListener("contextmenu", onMenu) };
+  }
+
+  /** Shift+F10 и ContextMenu: меню выбранного документа у его узла. */
+  function keyboardMenu(): boolean {
+    if (selected?.type !== "node" || !canvas) return false;
+    const node = layout?.get(selected.index);
+    if (!node) return false;
+    const [x, y] = toScreen(cam, node.x, node.y);
+    const r = canvas.getBoundingClientRect();
+    return openFileMenu(selected.index, r.left + x, r.top + y);
+  }
+
   function onKey(event: KeyboardEvent) {
+    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+      if (!keyboardMenu()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    // Сочетания с Ctrl, Cmd и Alt принадлежат окну: буквы графа их не поглощают.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (arrows[event.key]) {
       event.preventDefault();
@@ -793,6 +846,70 @@
     else if (event.key.toLowerCase() === "f" || event.key === "0") fit();
     else return;
     event.stopPropagation();
+  }
+
+  // ---------- Команды списка действий и назначенные им сочетания (keyboard-design.md, «Каталог действий графа»).
+
+  /** Ближайшая доступная «следующая порция» того вида, что на экране. */
+  function nextPortion(): (() => void) | null {
+    if (query) return queryShape?.truncated && !queryAtMaximum ? moreQuery : null;
+    if (localView) return localShape?.truncated && localView.step < LOCAL_LIMITS.length - 1 ? moreLocal : null;
+    return slice.truncated && !atMaximum && !loading ? () => void continueSlice() : null;
+  }
+
+  function shiftPath(delta: number) {
+    if (sem?.kind === "meaning-path") shiftMeaning(delta);
+    else shiftVariant(delta);
+  }
+
+  /** Документ, чьи разделы раскрыты и относятся к выбранному узлу. */
+  function expandedOwner(): number | null {
+    if (selected?.type !== "node") return null;
+    const index = owner(selected.index);
+    return expanded[index] ? index : null;
+  }
+
+  function graphCommands() {
+    const find = () => { host.querySelector<HTMLInputElement>('[aria-label="Найти узел графа"]')?.focus(); };
+    const picked = () => (selected?.type === "node" ? selected.index : null);
+    const identity = () => JSON.stringify(selected);
+    /** Команда карты: есть и в мини-графе. */
+    const map = (run: () => void, reason: () => string | undefined = () => undefined) => ({
+      run,
+      identity,
+      reason: () => (!loaded || loadError ? "Граф ещё не загружен" : reason()),
+    });
+    /** Команда полного графа: у мини-графа нет её панелей и действий. */
+    const full = (run: () => void, reason: () => string | undefined = () => undefined) => map(run, () => (mini ? "Откройте вкладку «Граф»" : reason()));
+    const onDocument = (run: (index: number) => void) => full(() => run(picked()!), () => (selectedNode?.kind === "document" ? undefined : "Выберите документ на карте"));
+    const node = () => (selectedNode && selectedNode.kind !== "query" ? undefined : "Выберите узел на карте");
+    const onMap = () => (view === "map" && !rendererError ? undefined : "Сначала вернитесь к карте");
+    const variants = () => ((sem?.kind === "meaning-path" ? (sem.meaning?.paths.length ?? 0) : sem ? 0 : paths.length) > 1 ? undefined : "Нет других вариантов пути");
+    return {
+      "graph.find": full(find),
+      "graph.more": full(() => nextPortion()?.(), () => (nextPortion() ? undefined : "Больше показывать нечего")),
+      "graph.source": map(() => openSource(picked()!), node),
+      "graph.inspect": full(() => { const panel = host.querySelector<HTMLElement>(".inspector"); if (panel) { panel.tabIndex = -1; panel.focus(); } }, () => (selected || sem ? undefined : "Выберите узел или связь")),
+      "graph.expand": full(() => void toggleExpand(picked()!), () => (!query && !localView && selectedNode?.kind === "document" && selectedNode.chunks && !expanded[picked()!] ? undefined : "Выберите свёрнутый документ с разделами на общей карте")),
+      "graph.collapse": full(() => void toggleExpand(expandedOwner()!), () => (!query && !localView && expandedOwner() !== null ? undefined : "Выберите раскрытый документ")),
+      "graph.local": onDocument(startLocal),
+      "graph.project": full(() => { goGeneral(); leaveQuery(); }, () => (query || localView || pathView || inboundView || sem ? undefined : "Уже показан общий граф")),
+      "graph.query": full(enterQuery, () => (query ? "Граф запроса уже показан" : queryInput() ? undefined : "Сначала выполните поиск")),
+      "graph.pathStart": onDocument(startPath),
+      "graph.pathEnd": full(find, () => (pathView && pathView.to === null ? undefined : "Сначала выберите первую вершину пути")),
+      "graph.pathNext": full(() => shiftPath(1), variants),
+      "graph.pathPrevious": full(() => shiftPath(-1), variants),
+      "graph.impact": onDocument(startImpact),
+      "graph.scope": full(searchInSubgraph, () => (subgraphDocs.length ? undefined : "Отметьте документы подграфа (Shift+щелчок)")),
+      "graph.context": full(() => openContext(marks.size > 0)),
+      "graph.pin": map(() => pin(picked()!), node),
+      "graph.motion": map(() => setStopped(!stopped), () => (reduced ? "Движение отключено настройкой системы" : undefined)),
+      "graph.zoomIn": map(() => zoomAt(1.25), onMap),
+      "graph.zoomOut": map(() => zoomAt(0.8), onMap),
+      "graph.fit": map(() => fit(), onMap),
+      "graph.list": full(() => { view = view === "list" ? "map" : "list"; }),
+      "graph.legend": full(() => { legendOpen = !legendOpen; popover = null; }, onMap),
+    };
   }
 
   // ---------- Действия навигации (2.3.6): «Что рядом», «Кто ссылается», «Путь до…».
@@ -1714,7 +1831,7 @@
   {/if}
 {/snippet}
 
-<div class="pgw" bind:this={host}>
+<div class="pgw" bind:this={host} use:commandAdapter={graphCommands()}>
 {#if queryLoading}<p role="status">Строится граф запроса…</p>{/if}
 {#if queryError}<p role="alert">{queryError}</p>{/if}
 <div class="pg" class:mini role="region" aria-label={mini ? "Мини-граф" : "Физический граф проекта"} data-mode={mode} data-motion={motion} data-nodes={nodeCount} data-links={linkCount} data-loaded={loaded}>
@@ -1961,9 +2078,10 @@
       {/if}
       <canvas
         bind:this={canvas}
+        use:fileMenu
         class:hide={slice.docCount === 0 || !!loadError || !loaded}
         tabindex="0"
-        aria-label="Карта графа. Стрелки — выбор соседнего узла, M — режим связей, Enter — раскрыть разделы, пробел — закрепить, F — вписать, Escape — снять выбор"
+        aria-label="Карта графа. Стрелки — выбор соседнего узла, M — режим связей, Enter — раскрыть разделы, пробел — закрепить, F — вписать, Shift+F10 — меню файла, Escape — снять выбор"
         onpointerdown={onDown}
         onpointermove={onMove}
         onpointerup={onUp}
@@ -1973,6 +2091,8 @@
         onwheel={onWheel}
         onkeydown={onKey}
       ></canvas>
+      <!-- Цель меню файла; фокус после закрытия меню возвращается на холст. -->
+      <span class="menu-anchor" bind:this={menuAnchor} tabindex="-1" aria-hidden="true" onfocus={() => canvas?.focus({ preventScroll: true })}></span>
       {#if tip}<div class="tip" style:left="{Math.min(tip.x + 12, size.w - 190)}px" style:top="{Math.max(2, tip.y + 14)}px" role="tooltip">{tip.text}</div>{/if}
       {#if loaded && !loadError && slice.docCount > 0 && slice.edges.length === 0}<p class="note" role="status">У документов области нет допущенных связей: порог близости не пройден, ссылок нет.</p>{/if}
       {#if toast}<div class="toast" role="status" aria-live="polite">{toast}</div>{/if}
@@ -2070,8 +2190,9 @@
         {#if rendererError}<p class="note" role="alert">{rendererError}</p>{/if}
         <ul aria-label="Узлы графа">
           {#each rows.slice(0, 400) as n (n.index)}
+            {@const file = fileNode(n.index)}
             <li>
-              <button class:on={selected?.type === "node" && selected.index === n.index} onclick={() => select({ type: "node", index: n.index })}>
+              <button data-menu-kind={file ? "file" : undefined} data-document-path={file?.documentPath} data-tree-node={file?.path} data-tree-kind={file?.kind} class:on={selected?.type === "node" && selected.index === n.index} onclick={() => select({ type: "node", index: n.index })}>
                 <span class="glyph {n.node.kind}"></span><span class="name" title={n.node.label}>{n.node.label}</span><small>{n.node.module}</small><b>{n.degree}</b>
               </button>
             </li>
@@ -2380,6 +2501,7 @@
 </div>
 
 <style>
+  .menu-anchor { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   .pgw { display: flex; flex: 1; min-width: 0; min-height: 0; height: 100%; container-type: inline-size; }
   .pg { position: relative; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto minmax(0, 1fr); flex: 1; min-height: 0; min-width: 0; height: 100%; background: var(--panel); font-size: 12px; color: var(--text); overflow: hidden; }
   .pg.mini { display: flex; flex-direction: column; }

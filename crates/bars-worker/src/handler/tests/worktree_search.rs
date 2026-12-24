@@ -255,6 +255,7 @@ async fn read_outline_occurrences_use_worktree_disk_without_delta() {
             path: None,
             offset: 0,
             revision: None,
+            after_path: None,
         })
         .await
         .unwrap();

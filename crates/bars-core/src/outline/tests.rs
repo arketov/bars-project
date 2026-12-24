@@ -129,6 +129,12 @@ fn unknown_chain_and_non_heading_line_are_errors() {
     let missing = Under::Chain("bars/Нет такого".into());
     let error = outline(DOC, &query(&[], Some(missing))).unwrap_err();
     // Ошибка предлагает ближайшие заголовки с номерами строк (ISS-112).
+    // Префикс в тексте ошибки один.
+    assert_eq!(
+        error.to_string().matches("заголовок не найден").count(),
+        1,
+        "{error}"
+    );
     let message = match error {
         OutlineError::HeadingNotFound(message) => message,
         other => panic!("неожиданная ошибка: {other:?}"),

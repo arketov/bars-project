@@ -914,7 +914,7 @@ impl WorkerHandler {
             .worker
             .projects()
             .into_iter()
-            .filter(|p| p.state != ProjectState::Unavailable)
+            .filter(|p| !matches!(p.state, ProjectState::Unavailable | ProjectState::Lazy))
             .map(|p| p.path)
             .collect();
         for project in projects {

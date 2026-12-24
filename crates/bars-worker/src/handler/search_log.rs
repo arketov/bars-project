@@ -64,6 +64,14 @@ pub(super) fn fallback_line(code: &str, total: Duration) -> String {
     )
 }
 
+/// Строка о поиске, ответа которого никто не дождался.
+pub(super) fn cancelled_line(total: Duration) -> String {
+    format!(
+        "Поиск отменён: ответа никто не ждёт, {} мс",
+        total.as_millis()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +109,14 @@ mod tests {
             "{line}"
         );
         assert!(line.ends_with("embed cpu, rerank —"), "{line}");
+    }
+
+    #[test]
+    fn cancelled_search_is_logged_with_its_duration() {
+        assert_eq!(
+            cancelled_line(Duration::from_millis(9)),
+            "Поиск отменён: ответа никто не ждёт, 9 мс"
+        );
     }
 
     #[test]

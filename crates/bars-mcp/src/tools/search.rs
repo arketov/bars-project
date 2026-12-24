@@ -4,6 +4,7 @@
 
 use super::*;
 use serde_json::Value;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Предел вхождений за вызов у воркера (`handler/disk_read.rs`).
 const MAX_OCCURRENCE_HITS: usize = 500;
@@ -27,11 +28,10 @@ pub struct SearchArgs {
     /// project. A path with no documents is an error listing the nearest folders.
     #[serde(default)]
     pub r#in: Vec<String>,
-    /// How many results to return. occurrences: how many documents (default 20, max 100); there
-    /// is no next page of documents — raise it or narrow with in.
+    /// How many results to return. occurrences: documents per page (default 20, max 100).
     pub limit: Option<u32>,
-    /// occurrences only: cursor printed by the previous answer; continues the hits inside that
-    /// one document, never lists further documents. Repeat the same query with it.
+    /// occurrences only: a cursor printed by the previous answer — more hits in one document, or
+    /// the next documents. Repeat the same query and in with it.
     pub cursor: Option<String>,
     /// Result volume: auto (default, first results in full, the rest as lines and excerpts),
     /// full — every result in full, brief — result lines only.
@@ -62,8 +62,8 @@ pub struct GraphSearchArgs {
     pub r#in: Vec<String>,
     /// Result volume: auto (default), full or brief.
     pub detail: Option<Detail>,
-    /// occurrences only: cursor printed by the previous answer; continues the hits inside that
-    /// one document, never lists further documents. Repeat the same query with it.
+    /// occurrences only: a cursor printed by the previous answer — more hits in one document, or
+    /// the next documents. Repeat the same query and in with it.
     pub cursor: Option<String>,
     /// Service check: usual results, demand is not recorded in New Topics.
     #[serde(default)]
@@ -124,15 +124,16 @@ impl BarsMcp {
             )]);
         };
         if args.occurrences {
-            let cursor = match parse_cursor(&args.cursor) {
+            let (needle, regex) = match strip_regex_slashes(&query) {
+                Some(pattern) => (pattern, true),
+                None => (query, false),
+            };
+            let binding = search_binding(&args.project, &args.wt, &needle, regex, &paths);
+            let cursor = match parse_cursor(&args.cursor, &binding) {
                 Ok(cursor) => cursor,
                 Err(message) => {
                     return CallToolResult::error(vec![ContentBlock::text(message)]);
                 }
-            };
-            let (needle, regex) = match strip_regex_slashes(&query) {
-                Some(pattern) => (pattern, true),
-                None => (query, false),
             };
             let params = bars_protocol::DiskTextParams {
                 target: self.target(args.project, args.wt),
@@ -144,15 +145,16 @@ impl BarsMcp {
                 files: Vec::new(),
                 paths,
                 limit_docs: args.limit.map(|value| value as usize),
-                // Максимум воркера: список документов страницами не продолжается.
+                // Максимум воркера на страницу.
                 limit_hits: Some(MAX_OCCURRENCE_HITS),
                 path: cursor.path,
                 offset: cursor.offset,
                 revision: cursor.revision,
+                after_path: cursor.after_path,
             };
             return present(
                 self.call_observed(&params, Some(&original)).await,
-                render::occurrences,
+                |output| render::occurrences(output, &binding),
             );
         }
         let params = bars_protocol::SearchParams {
@@ -253,13 +255,71 @@ fn strip_regex_slashes(query: &str) -> Option<String> {
     (!inner.is_empty() && !inner.contains('/')).then(|| inner.to_string())
 }
 
-fn parse_cursor(cursor: &Option<String>) -> Result<OccurrencesCursor, &'static str> {
+/// Отпечаток поиска: продолжение списка документов действует только для него.
+fn search_binding(
+    project: &Option<String>,
+    wt: &Option<String>,
+    needle: &str,
+    regex: bool,
+    paths: &[String],
+) -> String {
+    let mut hasher = DefaultHasher::new();
+    (project, wt, needle, regex, paths).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn parse_cursor(cursor: &Option<String>, binding: &str) -> Result<OccurrencesCursor, &'static str> {
+    const FOREIGN: &str =
+        "invalid_params: cursor is not from a previous occurrences answer; start without cursor";
     let Some(cursor) = cursor else {
         return Ok(OccurrencesCursor::default());
     };
-    serde_json::from_str(cursor).map_err(|_| {
-        "invalid_params: cursor is not from a previous occurrences answer; start without cursor"
-    })
+    let parsed: OccurrencesCursor = serde_json::from_str(cursor).map_err(|_| FOREIGN)?;
+    match (&parsed.path, &parsed.after_path) {
+        (Some(_), None) if parsed.revision.is_some() && parsed.search.is_none() => Ok(parsed),
+        (None, Some(_)) if parsed.revision.is_none() && parsed.offset == 0 => {
+            if parsed.search.as_deref() == Some(binding) {
+                Ok(parsed)
+            } else {
+                Err(
+                    "invalid_params: cursor belongs to another query or scope; repeat the same query, in, project and wt, or start without cursor",
+                )
+            }
+        }
+        _ => Err(FOREIGN),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn occurrences_cursor_kinds_do_not_mix() {
+        let binding = search_binding(&None, &None, "x", false, &[]);
+        let kind = |text: String| parse_cursor(&Some(text), &binding);
+        let next = format!(r#"{{"after_path":"docs/a.md","search":"{binding}"}}"#);
+        assert_eq!(
+            kind(next.clone()).unwrap().after_path.as_deref(),
+            Some("docs/a.md")
+        );
+        let inside = r#"{"path":"docs/a.md","offset":5,"revision":"r"}"#;
+        assert_eq!(kind(inside.into()).unwrap().offset, 5);
+        let other = search_binding(&None, &None, "y", false, &[]);
+        assert!(
+            parse_cursor(&Some(next), &other)
+                .unwrap_err()
+                .contains("another query or scope")
+        );
+        for bad in [
+            "{}",
+            "мусор",
+            r#"{"path":"docs/a.md","after_path":"docs/a.md"}"#,
+            r#"{"owner":"x"}"#,
+        ] {
+            assert!(kind(bad.into()).is_err(), "{bad}");
+        }
+    }
 }
 
 pub(crate) fn search_router() -> ToolRouter<BarsMcp> {
@@ -282,9 +342,9 @@ impl BarsMcp {
                        chunk id and returns similar sections of OTHER documents plus documents \
                        linking to the source. (3) Occurrences: occurrences=true finds every \
                        occurrence of one exact string on disk (query is the string, /pattern/ \
-                       for regex): up to limit documents (default 20, max 100), 500 hits, \
-                       5 per document; cursor continues the hits inside one document; a cut \
-                       document list has no next page. Narrow the scope with in: path prefixes \
+                       for regex): pages of up to limit documents (default 20, max 100), 500 \
+                       hits, 5 per document; the printed cursors continue the hits of one \
+                       document or list the next documents. Narrow the scope with in: path prefixes \
                        (features, features/search, adr/0007.md); nested folders work, several \
                        prefixes union; unclear kind of knowledge — search the whole project and \
                        widen after weak results. wt searches a git worktree of the project \

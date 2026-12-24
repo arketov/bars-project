@@ -49,7 +49,8 @@ pub struct OutlineQuery {
 pub enum OutlineError {
     #[error("уровень заголовка {0} вне 1…6")]
     InvalidLevel(usize),
-    #[error("заголовок не найден: {0}")]
+    /// Текст целиком, с подсказкой ближайших заголовков.
+    #[error("{0}")]
     HeadingNotFound(String),
     #[error("в строке {0} нет заголовка")]
     NotAHeading(usize),

@@ -2,11 +2,13 @@
 
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncWrite, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 
 use crate::PROTOCOL_VERSION;
+use crate::cancel::cancellable;
 use crate::error::{INVALID_REQUEST, RpcError};
 use crate::framing::{MAX_REQUEST_LINE, read_line_limited, write_line};
 use crate::jsonrpc::{Response, encode_line, parse_request};
@@ -46,6 +48,9 @@ pub trait Handler: Send + Sync + 'static {
 /// Ошибка вызова уходит клиенту ответом, соединение остаётся. Строка длиннее [`MAX_REQUEST_LINE`]
 /// получает ответ `-32600`, после чего соединение закрывается: продолжение такой строки
 /// невозможно отличить от следующего вызова. Возвращает `Ok`, когда клиент закрыл соединение.
+///
+/// Закрытие соединения во время вызова поднимает его признак отмены ([`crate::cancel_flag`]); сам
+/// вызов доводится до конца.
 pub async fn serve_connection<S, H>(stream: S, handler: Arc<H>) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -100,16 +105,46 @@ where
             Ok(call) => {
                 let client = session.client().expect("после hello клиент известен");
                 let context = request.params.as_ref().and_then(|p| p.get("_mcp")).cloned();
-                match handler
-                    .handle_observed(&connection_id, client, call, context)
-                    .await
-                {
+                let cancel = Arc::new(AtomicBool::new(false));
+                let running = cancellable(
+                    Arc::clone(&cancel),
+                    handler.handle_observed(&connection_id, client, call, context),
+                );
+                match watching_close(&mut reader, &cancel, running).await {
                     Ok(result) => Response::ok(id, result),
                     Err(error) => Response::err(Some(id), error),
                 }
             }
         };
         write_line(&mut writer, &encode_line(&response)).await?;
+    }
+}
+
+/// Доводит вызов до конца, следя за читающей половиной: клиент закрыл канал — поднимает `cancel`.
+/// `fill_buf` ничего не забирает, поэтому следующий вызов, присланный заранее, не теряется; пока он
+/// лежит в буфере, закрытие не видно.
+async fn watching_close<R, F>(reader: &mut R, cancel: &AtomicBool, call: F) -> F::Output
+where
+    R: AsyncBufRead + Unpin,
+    F: Future,
+{
+    let mut call = std::pin::pin!(call);
+    let closed = async {
+        if reader
+            .fill_buf()
+            .await
+            .is_ok_and(|buffered| !buffered.is_empty())
+        {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        output = &mut call => output,
+        () = closed => {
+            cancel.store(true, Ordering::SeqCst);
+            call.await
+        }
     }
 }
 
@@ -209,6 +244,75 @@ mod tests {
         drop(writer);
         drop(reader);
         task.await.unwrap().unwrap();
+    }
+
+    /// Ждёт разрешения теста и сообщает, поднят ли к концу вызова признак отмены.
+    struct Held {
+        release: Arc<tokio::sync::Semaphore>,
+        finished: tokio::sync::mpsc::UnboundedSender<bool>,
+    }
+
+    impl Handler for Held {
+        async fn handle(&self, _: ClientKind, _: Call) -> Result<Value, RpcError> {
+            let cancel = crate::cancel_flag();
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Ok(permit) = self.release.try_acquire() {
+                    permit.forget();
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+            let cancelled = cancel.load(Ordering::SeqCst);
+            self.finished.send(cancelled).unwrap();
+            Ok(json!({ "cancelled": cancelled }))
+        }
+    }
+
+    const PROJECTS: &str = r#"{"jsonrpc":"2.0","id":2,"method":"projects"}"#;
+
+    #[tokio::test]
+    async fn closed_connection_raises_the_flag_and_the_call_runs_to_its_end() {
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let (finished, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let (client, server) = duplex(1 << 16);
+        tokio::spawn(serve_connection(
+            server,
+            Arc::new(Held { release, finished }),
+        ));
+        let (read, mut writer) = tokio::io::split(client);
+        let mut reader = BufReader::new(read);
+        assert!(ask(&mut reader, &mut writer, HELLO).await.error.is_none());
+        write_line(&mut writer, PROJECTS).await.unwrap();
+        drop(writer);
+        drop(reader);
+        assert_eq!(seen.recv().await, Some(true));
+    }
+
+    #[tokio::test]
+    async fn pipelined_call_is_not_a_cancellation_and_is_not_lost() {
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let (finished, _seen) = tokio::sync::mpsc::unbounded_channel();
+        let (client, server) = duplex(1 << 16);
+        let held = Held {
+            release: Arc::clone(&release),
+            finished,
+        };
+        tokio::spawn(serve_connection(server, Arc::new(held)));
+        let (read, mut writer) = tokio::io::split(client);
+        let mut reader = BufReader::new(read);
+        assert!(ask(&mut reader, &mut writer, HELLO).await.error.is_none());
+        write_line(&mut writer, PROJECTS).await.unwrap();
+        write_line(&mut writer, PROJECTS).await.unwrap();
+        release.add_permits(2);
+        for _ in 0..2 {
+            let mut reply = String::new();
+            reader.read_line(&mut reply).await.unwrap();
+            let reply = parse_response(&reply).unwrap();
+            assert_eq!(reply.result.unwrap()["cancelled"], false);
+        }
     }
 
     #[tokio::test]

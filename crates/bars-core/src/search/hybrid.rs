@@ -50,6 +50,18 @@ pub enum SearchError {
     MissingVector(String),
     #[error("вектор в индексе длиной {got}, а у запроса {expected}")]
     VectorSize { expected: usize, got: usize },
+    /// Ответа никто не ждёт ([`super::cancel_scope`]): это не ошибка и не «ничего не найдено».
+    #[error("поиск отменён")]
+    Cancelled,
+}
+
+/// Отмена проверяется и после вызова модели: её отказ из-за отмены — не ошибка модели.
+fn check_cancelled() -> Result<(), SearchError> {
+    if super::is_cancelled() {
+        Err(SearchError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 /// Один результат (Т-13).
@@ -281,8 +293,11 @@ pub fn search_in_view(
 
     let mut timings = SearchTimings::default();
     let query_vector = if semantic {
+        check_cancelled()?;
         let started = Instant::now();
-        let mut vector = embedder.embed_query(&plan.parsed.text)?;
+        let vector = embedder.embed_query(&plan.parsed.text);
+        check_cancelled()?;
+        let mut vector = vector?;
         timings.embed = Some(started.elapsed());
         let expected = embedder.fingerprint().dim;
         if vector.len() != expected {
@@ -314,6 +329,7 @@ pub fn search_in_view(
     let mut rerank_error = None;
     let mut rerank_scores = None;
     if let Some(reranker) = reranker {
+        check_cancelled()?;
         timings.rerank_pairs = gathered.pool.len().min(planned.rerank_candidates);
         let started = Instant::now();
         match rerank_scores_of(
@@ -326,6 +342,7 @@ pub fn search_in_view(
             Ok(scores) => rerank_scores = Some(scores),
             Err(error) => rerank_error = Some(error.to_string()),
         }
+        check_cancelled()?;
         timings.rerank = Some(started.elapsed());
     }
 

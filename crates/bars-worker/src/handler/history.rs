@@ -129,6 +129,7 @@ impl WorkerHandler {
                 scope["files"] = json!(p.files);
                 scope["paths"] = json!(p.paths);
                 scope["path"] = json!(p.path);
+                scope["after_path"] = json!(p.after_path);
                 scope["offset"] = json!(p.offset);
                 scope["revision"] = json!(p.revision);
                 scope["case_sensitive"] = json!(p.case_sensitive);
@@ -445,6 +446,7 @@ fn safe_error(kind: Option<ErrorKind>) -> &'static str {
         Some(ErrorKind::ProviderError) => "Ошибка модели или провайдера",
         Some(ErrorKind::ModelLoading) => "Модель ещё не готова",
         Some(ErrorKind::ChunkNotFound) => "Чанк не найден или устарел",
+        Some(ErrorKind::Cancelled) => "Поиск отменён: ответа никто не ждал",
         Some(ErrorKind::ReindexRequired) => "Требуется переиндексация",
         Some(ErrorKind::ReindexNeedsConsent) => "Требуется согласие на переиндексацию",
         _ => "Вызов не выполнен; подробности определяются кодом ошибки",

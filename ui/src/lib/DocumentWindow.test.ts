@@ -115,3 +115,20 @@ it("дерево для `[[` обновляется по ревизии ворк
     expect(trees()).toBe(before + 2);
   } finally { vi.useRealTimers(); }
 });
+
+it("Ctrl+S записывает сразу, Ctrl+Shift+E переключает исходник и рендер", async () => {
+  const buffer = editors.get("C:/p", "docs/a.md")!;
+  vi.mocked(documentWrite).mockResolvedValue({ status: "saved", revision: "r2" });
+  buffer.edit("# а\nправка\n");
+  const section = document.querySelector<HTMLElement>("section.document")!;
+  const press = (code: string, shiftKey = false) => {
+    const event = new KeyboardEvent("keydown", { key: code, code, ctrlKey: true, shiftKey, bubbles: true, cancelable: true });
+    section.dispatchEvent(event); flushSync();
+    return event.defaultPrevented;
+  };
+  expect(press("KeyS")).toBe(true);
+  await settle();
+  expect(documentWrite).toHaveBeenCalledWith("C:/p", "docs/a.md", "# а\nправка\n", "r1", "lf", false);
+  expect(press("KeyE", true)).toBe(true);
+  expect(section.querySelector(".md")).not.toBeNull();
+});
