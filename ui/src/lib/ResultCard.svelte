@@ -142,7 +142,7 @@
   .sec:first-of-type { border-top: 0; margin-top: 4px; }
   .srow { display: flex; gap: 8px; align-items: flex-start; width: 100%; padding: 9px 16px; border: 0; background: none; text-align: left; color: var(--text); }
   .srow:hover { background: var(--panel-2); }
-  .caret { flex: none; margin-top: 3px; color: var(--faint); transition: transform .12s; display: grid; }
+  .caret { flex: none; margin-top: 3px; color: var(--faint); transition: transform var(--motion-fast) var(--ease-out); display: grid; }
   .sec.open .caret { transform: rotate(90deg); }
   .stxt { flex: 1; min-width: 0; }
   .shead { font-size: 12.5px; font-weight: 600; color: var(--accent-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }

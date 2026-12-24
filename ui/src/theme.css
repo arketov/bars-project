@@ -28,6 +28,7 @@
 }
 
 :root { --radius: 12px; --mono: "Cascadia Mono", "SF Mono", Consolas, monospace; }
+:root { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); --motion-fast: .12s; --motion-base: .15s; --motion-dialog: .2s; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -36,7 +37,6 @@ body {
   background: var(--bg); color: var(--text);
   font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased; overflow: hidden;
-  transition: background-color .2s, color .2s;
 }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -61,12 +61,12 @@ aside { background: var(--panel); border-right: 1px solid var(--line); display: 
 .link:hover { text-decoration: underline; }
 
 /* ---------- общие элементы ---------- */
-input[type=checkbox] { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--line-2); border-radius: 5px; background: var(--panel); display: grid; place-items: center; flex: none; margin: 1px 0 0; cursor: pointer; transition: .12s; }
+input[type=checkbox] { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--line-2); border-radius: 5px; background: var(--panel); display: grid; place-items: center; flex: none; margin: 1px 0 0; cursor: pointer; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
 input[type=checkbox]:checked, input[type=checkbox]:indeterminate { background: var(--accent); border-color: var(--accent); }
 input[type=checkbox]:checked::after { content: ""; width: 8px; height: 4px; border-left: 2px solid var(--on-accent); border-bottom: 2px solid var(--on-accent); transform: rotate(-45deg) translate(1px,-1px); }
 input[type=checkbox]:indeterminate::after { content: ""; width: 8px; height: 2px; background: var(--on-accent); border-radius: 1px; }
 kbd { font: 11px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; color: var(--muted); background: var(--panel-2); }
-.btn { border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; padding: 8px 14px; border-radius: 9px; display: inline-flex; gap: 7px; align-items: center; transition: filter .15s; }
+.btn { border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; padding: 8px 14px; border-radius: 9px; display: inline-flex; gap: 7px; align-items: center; transition: filter var(--motion-base); }
 .btn:hover { filter: brightness(1.08); }
 .ghost { border: 1px solid var(--line-2); background: transparent; padding: 7px 12px; border-radius: 9px; color: var(--muted); font-weight: 600; display: inline-flex; gap: 7px; align-items: center; }
 .ghost:hover { color: var(--text); border-color: var(--faint); }
@@ -79,3 +79,11 @@ kbd { font: 11px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--line-2
 .badge.ok { background: var(--good-soft); border-color: transparent; color: var(--good); }
 .badge.warn { background: var(--mid-soft); border-color: transparent; color: var(--mid); }
 .mono { font-family: var(--mono); font-size: 12px; }
+
+/* Смена темы: класс ставит theme.svelte.ts на время пересчёта стилей */
+.theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }
+
+/* Уменьшенное движение: анимации и сдвиги выключены, проявление и цвета остаются */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-property: opacity, color, background-color, border-color, box-shadow !important; }
+}

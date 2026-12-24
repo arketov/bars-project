@@ -182,8 +182,7 @@
 </section>
 
 <style>
-  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); animation: slide .25s both; }
-  @keyframes slide { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
   .vhead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px 22px; border-bottom: 1px solid var(--line); }
   .vt { flex: 1; min-width: 0; }
   .vt b { display: block; font-size: 15px; }
@@ -230,6 +229,5 @@
   .empty-block strong { display: block; color: var(--text); margin-bottom: 8px; }
   .skeleton { height: 56px; background: var(--panel-2); border-radius: 10px; margin: 6px 0; animation: pulse 1s infinite alternate; }
   @keyframes pulse { to { opacity: .45; } }
-  @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
   .ghost.sm, .btn.sm { padding: 5px 11px; font-size: 12.5px; }
 </style>

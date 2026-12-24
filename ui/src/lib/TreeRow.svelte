@@ -100,7 +100,7 @@
   .row { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 8px; user-select: none; }
   .row:hover { background: var(--panel-2); }
   .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .caret { width: 18px; height: 18px; border: 0; background: none; display: grid; place-items: center; color: var(--muted); transition: transform .15s; padding: 0; flex: none; }
+  .caret { width: 18px; height: 18px; border: 0; background: none; display: grid; place-items: center; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); padding: 0; flex: none; }
   .open > .row .caret { transform: rotate(90deg); }
   label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
   label.directory { flex: 1; min-width: 0; }

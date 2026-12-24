@@ -2551,9 +2551,10 @@
   .mode b { font-weight: 600; }
   .mode .state { font-size: 10px; padding: 0 5px; border-radius: 8px; background: var(--mid-soft); color: var(--mid); }
   .mode .state.failed { background: var(--bad-soft); color: var(--bad); }
-  .toast { position: absolute; left: 6px; top: 6px; max-width: calc(100% - 150px); padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--panel); font-size: 11.5px; line-height: 1.35; box-shadow: var(--shadow); pointer-events: none; z-index: 6; animation: toast-in 0.18s ease-out; }
-  @keyframes toast-in { from { opacity: 0; transform: translateY(-4px); } }
-  @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+  .toast { position: absolute; left: 6px; top: 6px; max-width: calc(100% - 150px); padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--panel); font-size: 11.5px; line-height: 1.35; box-shadow: var(--shadow); pointer-events: none; z-index: 6; transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
+  @starting-style {
+    .toast { opacity: 0; transform: translateY(-4px); }
+  }
   .mini-tools .mode-btn { color: var(--accent-text); }
   .sep { flex: 1; }
   .tools { display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); }

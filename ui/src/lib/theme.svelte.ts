@@ -48,7 +48,12 @@ class Theme {
 
   apply(): void {
     this.mode = resolveMode(this.pref, this.#media?.matches ?? false);
-    document.documentElement.dataset.mode = this.mode;
+    // Тема меняется сразу во всём окне: переходы цвета выключены, пока стили не пересчитаны.
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.dataset.mode = this.mode;
+    void root.offsetWidth;
+    root.classList.remove("theme-switching");
   }
 }
 

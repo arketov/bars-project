@@ -364,8 +364,7 @@
 {/if}
 
 <style>
-  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); animation: slide .25s both; }
-  @keyframes slide { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+  .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
   .vhead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px 22px; border-bottom: 1px solid var(--line); }
   .vt { flex: 1; min-width: 0; }
   .vt b { display: block; font-size: 15px; }
@@ -406,7 +405,6 @@
   .empty-block p { margin: 0 0 12px; font-size: 12.5px; line-height: 1.55; }
   .skeleton { height: 56px; background: var(--panel-2); border-radius: 10px; margin: 10px 0; animation: pulse 1s infinite alternate; }
   @keyframes pulse { to { opacity: .45; } }
-  @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
   .manage { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
   .manage summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   .collect { display: flex; align-items: center; gap: 8px; margin: 12px 0 6px; font-size: 12.5px; }

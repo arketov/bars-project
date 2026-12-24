@@ -89,7 +89,7 @@
               <span class="sp"></span>
               <span class="muted">{left === null ? "оценка времени — после первых документов" : `осталось около ${duration(left)}`}</span>
             </div>
-            <div class="pbar" class:stripe={!paused} class:paused style="margin-top:10px"><i style="width:{percent}%"></i></div>
+            <div class="pbar" class:stripe={!paused} class:paused style="margin-top:10px"><i style="transform:translateX({percent - 100}%)"></i></div>
             <div class="stats">
               <div class="stat"><small>Разделов обработано</small><b>{running.chunks_done}</b></div>
               <div class="stat"><small>Скорость</small><b>{decimal(running.chunks_per_second, 1)} раздела/с</b></div>
