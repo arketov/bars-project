@@ -88,7 +88,7 @@
 .note { display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--r-lg); font-size: var(--fs-base); margin: 10px 0 0; }
 .note.warn { background: var(--mid-soft); } .note.warn svg { color: var(--mid-text); flex: none; margin-top: 1px; }
 .note.bad { background: var(--bad-soft); } .note.bad svg { color: var(--bad); flex: none; margin-top: 1px; }
-.note.info { background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
+.note.info { background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); } .note.info svg { flex: none; margin-top: 1px; }
 .inp { width: 100%; padding: 7px 10px; border-radius: var(--r-md); border: 1px solid var(--line-2); background: var(--panel-2); outline: none; font-variant-numeric: tabular-nums; }
 .inp:focus { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 3px var(--accent-soft); }
 .inp.mono { font-family: var(--mono); font-size: var(--fs-base); }
