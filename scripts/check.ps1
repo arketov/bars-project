@@ -26,6 +26,7 @@ function Invoke-Step([string]$Name, [scriptblock]$Command, [string]$Dir = $repo)
     if ($code -ne 0) {
         Write-Host "`nПровалено: $Name (код $code). Коммитить нельзя." -ForegroundColor Red
         $results | Format-Table -AutoSize
+        & (Join-Path $PSScriptRoot 'limit-build-cache.ps1')
         exit $code
     }
 }
@@ -45,4 +46,5 @@ if (-not $SkipUi) {
 
 Write-Host "`nВсе проверки зелёные." -ForegroundColor Green
 $results | Format-Table -AutoSize
+& (Join-Path $PSScriptRoot 'limit-build-cache.ps1')
 exit 0

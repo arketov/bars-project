@@ -55,3 +55,8 @@ trash = "5"
 widestring = "1.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Registry", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "io-util", "time", "net", "sync"] }
+
+# Кэш сборки ограничен 20 ГБ (docs/knowledge/build.md): без инкрементальных копий, отладочные данные — только номера строк.
+[profile.dev]
+incremental = false
+debug = "line-tables-only"

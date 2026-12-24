@@ -63,12 +63,17 @@ pwsh -File scripts/check.ps1 -Jobs 2
 
 ```toml
 [target.x86_64-pc-windows-msvc.llama]
-rustc-env = { OUT_DIR = "C:/bars-project/target/debug/build/llama-cpp-sys-2-<хеш>/out" }
+rustc-env = { OUT_DIR = "C:/bars-project/.bars/llama-bindings" }
+
+[profile.dev]
+debug = true
 ```
+
+На машине автора этот файл и привязки лежат в `.bars/llama-bindings/` (`check.toml`, `bindings.rs`; папка вне git). `debug = true` сохраняет уровень отладочных данных, с которым собран кэш проверки: при другом уровне cargo пересоберёт все библиотеки.
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'C:/bt/bars'
-cargo check --config <файл.toml> -j 1 --offline --locked --workspace --lib --bins --tests
+cargo check --config .bars/llama-bindings/check.toml -j 1 --offline --locked --workspace --lib --bins --tests
 ```
 
 Проверено 24-12-2026 на версии 0.1.160. Общий кэш `C:/bt/bars` был пуст: первый прогон в один поток с пониженным приоритетом на загруженном ноутбуке занял около 70 минут, повторный после правки воркера — 59 секунд, кэш после него — 1,9 ГБ. В нём нет самой llama.cpp, поэтому `cargo build`, тесты и установщик соберут её заново и потребуют `libclang.dll`. При смене версии `llama-cpp-sys-2` старый `bindings.rs` не годится.
@@ -167,15 +172,23 @@ Cargo без переопределений пишет в `target/` корня w
 $env:CARGO_TARGET_DIR = 'C:/bt/bars'
 ```
 
-`scripts/build-installer.ps1` сохраняет заданный `CARGO_TARGET_DIR`; без него использует `<корень репозитория>/target`. EXE лежат в `<target>/debug/` или `<target>/release/`, NSIS — в `<target>/release/bundle/nsis/`; скрипт копирует установщик в `dist-installer/` либо указанный `-OutDir`. Это разные места: `target` — рабочие артефакты, выходной каталог — копия для передачи.
+`scripts/build-installer.ps1` сохраняет заданный `CARGO_TARGET_DIR`; если переменная пуста, длиннее 60 символов или содержит не ASCII, берёт `C:\bt\bars`. EXE лежат в `<target>/debug/` или `<target>/release/`, NSIS — в `<target>/release/bundle/nsis/`; скрипт копирует установщик в `dist-installer/` либо указанный `-OutDir`. Это разные места: `target` — рабочие артефакты, выходной каталог — копия для передачи.
 
 Если работающий Vite удерживает `rolldown-binding.win32-x64-msvc.node`, `npm ci` может завершиться EPERM при удалении зависимостей. Не останавливать чужой процесс: для уже установленных зависимостей `scripts/build-installer.ps1 -SkipNpmCi` сначала проверяет `npm ls --depth=0`, затем собирает UI. Если предыдущий `npm ci` успел удалить часть пакетов, восстановить `npm install --ignore-scripts --prefer-offline` и проверить неизменность `package-lock.json` перед сборкой. Флаг не разрешает менять версии зависимостей.
 
-На машине разработки release-артефакты лежат в `target/` репозитория. Наличие папки не определяет, куда пишет следующий запуск: это задают `CARGO_TARGET_DIR` и текущий workspace. Не очищать общий Cargo target ради отдельного теста.
+Папка `target/` в репозитории появляется, только если cargo запустили без `CARGO_TARGET_DIR`; кэшем она не служит, и её можно удалить. Общий кэш ради отдельного теста не очищать.
+
+## Предел размера кэша сборки
+
+Кэш `C:\bt\bars` держится в пределе 20 ГБ (решение автора 24-12-2026: кэш вырос больше чем до 100 ГБ, а забытая `target/` занимала ещё 74,5 ГБ). Размер проверяет `scripts/limit-build-cache.ps1`. `check.ps1` и `build-installer.ps1` вызывают его сами; после отдельных команд cargo его запускают вручную. `-ReportOnly` показывает размер и что было бы удалено.
+
+При превышении скрипт удаляет по порядку и останавливается, как только размер вошёл в предел: папки `incremental`, затем весь `debug`, последним `release`, где лежит llama.cpp для установщика. Пока работает cargo или запущена программа из кэша, он ничего не трогает.
+
+Рост сдерживает `[profile.dev]` в `Cargo.toml`: инкрементальные копии выключены (в старой `target/` они занимали 15,7 ГБ), отладочные данные сокращены до номеров строк. Сколько занимает полная чистая сборка с тестами при этих настройках, не измерялось. Если она одна больше 20 ГБ, предел нужно пересмотреть с автором: иначе каждая сборка будет начинаться с нуля.
 
 ## Длинный путь генератора Vulkan на Windows
 
-При сборке `llama-cpp-sys-2 0.1.160` внутри длинного пути workspace MSVC может остановиться с C1083 (`Invalid argument`) на `vulkan-shaders-gen-build/CMakeFiles/CMakeScratch/TryCompile-…/testCCompiler.c`. Такой сбой воспроизведён 23-10-2026 в `target/debug`: вложенный пробный проект CMake добавляет путь к рабочему каталогу. Кэш сборки один — `C:\bt\bars`: все сборки и проверки идут с `CARGO_TARGET_DIR=C:/bt/bars` (решение автора 23-10-2026). Каталог постоянный, его не удаляют и не очищают, чтобы не пересобирать llama.cpp с нуля. Других каталогов сборки (`C:\bt\<что-то ещё>`, `target\` через `subst`), логов, выгрузок и любых файлов вне проекта не создавать. Среда: MSVC (Developer PowerShell), `CMAKE_GENERATOR=Ninja`, `CMAKE_BUILD_PARALLEL_LEVEL=1`, Vulkan; системные настройки не менять и зависимости не переустанавливать. `cargo clippy --workspace --all-targets` собирает и пример `docking_probe`; ему нужна папка `ui/docking-dist` (`npm run probe:docking:build` в `ui/`), без неё макрос Tauri падает.
+При сборке `llama-cpp-sys-2 0.1.160` внутри длинного пути workspace MSVC может остановиться с C1083 (`Invalid argument`) на `vulkan-shaders-gen-build/CMakeFiles/CMakeScratch/TryCompile-…/testCCompiler.c`. Такой сбой воспроизведён 23-10-2026 в `target/debug`: вложенный пробный проект CMake добавляет путь к рабочему каталогу. Кэш сборки один — `C:\bt\bars`: все сборки и проверки идут с `CARGO_TARGET_DIR=C:/bt/bars` (решение автора 23-10-2026). Очищает его только `scripts/limit-build-cache.ps1` при превышении предела: иначе llama.cpp собирается с нуля. Других каталогов сборки (`C:\bt\<что-то ещё>`, `target\` через `subst`), логов, выгрузок и любых файлов вне проекта не создавать. Среда: MSVC (Developer PowerShell), `CMAKE_GENERATOR=Ninja`, `CMAKE_BUILD_PARALLEL_LEVEL=1`, Vulkan; системные настройки не менять и зависимости не переустанавливать. `cargo clippy --workspace --all-targets` собирает и пример `docking_probe`; ему нужна папка `ui/docking-dist` (`npm run probe:docking:build` в `ui/`), без неё макрос Tauri падает.
 
 ## Где хранятся временные файлы тестов и кэш моделей
 
