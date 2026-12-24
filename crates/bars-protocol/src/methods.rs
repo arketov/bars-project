@@ -1187,6 +1187,9 @@ pub struct ActivityOutput {
     /// Очередь документов по проектам: паузы после правок, состояния, ошибки.
     #[serde(default)]
     pub documents: Vec<ProjectDocuments>,
+    /// id встроенных моделей, которые сейчас грузятся в память или скачиваются, по алфавиту.
+    #[serde(default)]
+    pub models_loading: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2176,6 +2179,15 @@ mod tests {
             serde_json::from_value::<ModelRuntime>(value).unwrap(),
             runtime
         );
+    }
+
+    #[test]
+    fn activity_without_models_loading_reads_as_empty() {
+        let old = json!({"paused":false, "running":null, "queue":[], "problems":[]});
+        let activity: ActivityOutput = serde_json::from_value(old).unwrap();
+        assert!(activity.models_loading.is_empty());
+        let value = serde_json::to_value(&activity).unwrap();
+        assert_eq!(value["models_loading"], json!([]));
     }
 
     #[test]

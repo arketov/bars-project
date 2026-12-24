@@ -3,6 +3,7 @@ use super::*;
 use bars_core::indexing::indexer::{IndexObserver, IndexingError, ScanSnapshot, scan_index};
 use bars_core::storage::{Compatibility, Index, index_path};
 use bars_protocol::OperationReport;
+use std::time::UNIX_EPOCH;
 
 pub(super) struct ScanJob {
     id: u64,
@@ -36,6 +37,9 @@ struct ScanResult {
     report: UpdateReport,
     paths: Vec<String>,
     stem_outdated: bool,
+    index_model: Option<String>,
+    settings_model: String,
+    updated_at: Option<SystemTime>,
 }
 enum Failure {
     Cancelled,
@@ -192,6 +196,23 @@ impl Worker {
                     Some(index) => index.stem_outdated().map_err(failed)?,
                     None => false,
                 };
+                let (index_model, updated_at) = match &index {
+                    Some(index) => (
+                        index
+                            .stored_fingerprint()
+                            .map_err(failed)?
+                            .map(|fp| job::describe(&fp)),
+                        index
+                            .meta("updated_at")
+                            .map_err(failed)?
+                            .and_then(|seconds| seconds.parse().ok())
+                            .and_then(|seconds| {
+                                UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
+                            }),
+                    ),
+                    None => (None, None),
+                };
+                let settings_model = job::describe(&fingerprint);
                 let snapshot = ScanSnapshot::read(index.as_ref()).map_err(failed)?;
                 drop(index);
                 // Обход диска не удерживает читателя перед ожидающей подменой индекса.
@@ -209,6 +230,9 @@ impl Worker {
                     report,
                     paths,
                     stem_outdated,
+                    index_model,
+                    settings_model,
+                    updated_at,
                 })
             })
             .await;
@@ -246,6 +270,9 @@ impl Worker {
                         report,
                         paths,
                         stem_outdated,
+                        index_model,
+                        settings_model,
+                        updated_at,
                     }) => {
                         // Т-8 сохраняется и при проверке без задания обновления индекса.
                         let _ = bars_core::instruction::sync(
@@ -256,7 +283,12 @@ impl Worker {
                                 .docs_root,
                         );
                         if let Some(runtime) = current {
-                            runtime.status.last_error = None;
+                            let status = &mut runtime.status;
+                            status.last_error = None;
+                            // После перезапуска задания ещё не было: пустые поля берутся из индекса.
+                            status.updated_at = status.updated_at.or(updated_at);
+                            status.model_index = status.model_index.take().or(index_model);
+                            status.model_settings.get_or_insert(settings_model);
                         }
                         check_graph = true;
                         let update = report.full_check
@@ -518,6 +550,37 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(worker.doc_queue(&project, 200).unwrap().0.is_empty());
+        worker.shutdown().await;
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unchanged_scan_fills_only_empty_status_fields_from_the_index() {
+        let (_home, _root, worker, _) = setup().await;
+        let project = worker.projects()[0].path.clone();
+        // Состояние сразу после перезапуска: ни одно задание полей не заполнило.
+        {
+            let mut projects = lock(&worker.inner.projects);
+            let status = &mut projects.get_mut(&project).unwrap().status;
+            status.updated_at = None;
+            status.model_index = None;
+            status.model_settings = None;
+        }
+        let (id, _, _) = worker.scan_receipt(&project).unwrap();
+        assert_eq!(finish(&worker, id).await.state, "success");
+        let status = worker.status(&project).unwrap();
+        assert!(status.updated_at.is_some());
+        assert_eq!(status.model_index.as_deref(), Some("builtin:m1"));
+        assert_eq!(status.model_settings.as_deref(), Some("builtin:m1"));
+        {
+            let mut projects = lock(&worker.inner.projects);
+            let status = &mut projects.get_mut(&project).unwrap().status;
+            status.updated_at = Some(UNIX_EPOCH);
+            status.model_index = Some("прежняя".into());
+        }
+        let (id, _, _) = worker.scan_receipt(&project).unwrap();
+        assert_eq!(finish(&worker, id).await.state, "success");
+        let status = worker.status(&project).unwrap();
+        assert_eq!(status.updated_at, Some(UNIX_EPOCH));
+        assert_eq!(status.model_index.as_deref(), Some("прежняя"));
         worker.shutdown().await;
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

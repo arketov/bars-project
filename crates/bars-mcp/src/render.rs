@@ -496,11 +496,35 @@ pub fn occurrences(output: &DiskTextOutput) -> String {
     if output.clamped {
         let _ = writeln!(text, "clamped: a limit exceeded the maximum");
     }
+    // Список документов курсором не продолжается: подсказываем, как получить остальное.
+    match output.result.truncated.as_deref() {
+        Some("docs") => {
+            let limit = output.applied["limit_docs"].as_u64().unwrap_or(0);
+            let how = if limit < 100 {
+                "raise limit (max 100) or narrow with in="
+            } else {
+                "limit is at its maximum 100, narrow with in="
+            };
+            let _ = writeln!(
+                text,
+                "document list cut at {limit}, there is no next page: {how}"
+            );
+        }
+        Some("hits") => {
+            let limit = output.applied["limit_hits"].as_u64().unwrap_or(0);
+            let _ = writeln!(
+                text,
+                "cut at {limit} hits, there is no next page of documents: narrow with in= or use a more specific string"
+            );
+        }
+        _ => {}
+    }
+    let offset = output.applied["offset"].as_u64().unwrap_or(0);
     for doc in &output.result.documents {
         if doc.has_more {
             let cursor = serde_json::json!({
                 "path": doc.path,
-                "offset": doc.hits.len(),
+                "offset": offset + doc.hits.len() as u64,
                 "revision": doc.revision,
             });
             let _ = writeln!(
@@ -734,7 +758,8 @@ pub fn status(output: &StatusOutput) -> String {
     let _ = writeln!(
         text,
         "index_model: {}",
-        output.model.index.as_deref().unwrap_or("empty index")
+        // `None` — и пустой индекс, и ещё не открывавшийся: по ответу их не отличить.
+        output.model.index.as_deref().unwrap_or("unknown")
     );
     let _ = writeln!(text, "settings_model: {}", output.model.settings);
     let _ = writeln!(text, "watching: {}", output.watching);
@@ -755,53 +780,118 @@ pub fn status(output: &StatusOutput) -> String {
     text
 }
 
+/// Пределы сокращённой части WORKTREES: полные строки и имена без путей.
+const WORKTREE_LINES: usize = 10;
+const WORKTREE_NAMES: usize = 20;
+
 /// Часть WORKTREES сводки `bars_status`: живые worktree проекта-владельца. Пусто — части нет.
-pub fn worktrees_part(items: &[bars_protocol::WorktreeStatus]) -> Option<String> {
+/// `all_lines` (вызов с `wt`) — полная строка каждого; иначе сводка по состояниям дельты,
+/// строки только у worktree сессии и имеющих дельту, у остальных — имена.
+pub fn worktrees_part(items: &[bars_protocol::WorktreeStatus], all_lines: bool) -> Option<String> {
+    use bars_protocol::DeltaState;
+
     if items.is_empty() {
         return None;
     }
     let mut text = format!("=== WORKTREES ({}) ===\n", items.len());
-    for item in items {
-        let branch = match &item.branch {
-            Some(branch) => format!("branch {branch}"),
-            None => "detached".to_string(),
-        };
-        let mut line = format!("- {} · {branch} · {}", item.name, item.path);
-        if let Some(reason) = &item.locked {
-            if reason.is_empty() {
-                line.push_str(" · locked");
-            } else {
-                let _ = write!(line, " · locked: \"{reason}\"");
-            }
+    if all_lines {
+        for item in items {
+            text.push_str(&worktree_line(item));
+            text.push('\n');
         }
-        let delta = &item.delta;
-        let state = match delta.state {
-            bars_protocol::DeltaState::None => "delta: none (built on first use)".to_string(),
-            bars_protocol::DeltaState::Building => match (delta.done, delta.total) {
-                (Some(done), Some(total)) => format!("delta: building {done} of {total}"),
-                _ => "delta: building".to_string(),
-            },
-            bars_protocol::DeltaState::Ready => {
-                format!("delta: ready, {} documents differ", delta.documents)
-            }
-            bars_protocol::DeltaState::Error => format!(
-                "delta: error{}",
-                delta
-                    .error
-                    .as_deref()
-                    .map(|error| format!(" ({error})"))
-                    .unwrap_or_default()
-            ),
+    } else {
+        let count = |state: DeltaState| {
+            items
+                .iter()
+                .filter(|item| item.delta.state == state)
+                .count()
         };
-        let _ = write!(line, " · {state}");
-        if item.current {
-            line.push_str(" [session]");
+        let _ = writeln!(
+            text,
+            "delta: none {}, building {}, ready {}, error {}",
+            count(DeltaState::None),
+            count(DeltaState::Building),
+            count(DeltaState::Ready),
+            count(DeltaState::Error)
+        );
+        let (mut full, rest): (Vec<_>, Vec<_>) = items
+            .iter()
+            .partition(|item| item.current || item.delta.state != DeltaState::None);
+        // Сессия и ошибки не должны уйти под предел; внутри группы порядок воркера.
+        full.sort_by_key(|item| match (item.current, item.delta.state) {
+            (true, _) => 0,
+            (false, DeltaState::Error) => 1,
+            (false, DeltaState::Building) => 2,
+            _ => 3,
+        });
+        for item in full.iter().take(WORKTREE_LINES) {
+            text.push_str(&worktree_line(item));
+            text.push('\n');
         }
-        text.push_str(&line);
-        text.push('\n');
+        let hidden_lines = full.len().saturating_sub(WORKTREE_LINES);
+        if hidden_lines > 0 {
+            let _ = writeln!(text, "not shown: {hidden_lines} more with a delta");
+        }
+        if !rest.is_empty() {
+            let names: Vec<_> = rest
+                .iter()
+                .take(WORKTREE_NAMES)
+                .map(|item| item.name.as_str())
+                .collect();
+            let _ = writeln!(text, "others, names only: {}", names.join(", "));
+        }
+        let hidden_names = rest.len().saturating_sub(WORKTREE_NAMES);
+        if hidden_names > 0 {
+            let _ = writeln!(text, "not shown: {hidden_names} names");
+        }
+        if hidden_lines + hidden_names > 0 || !rest.is_empty() {
+            text.push_str(
+                "pass wt=<name> for one worktree, or list all with `bars-cli status --json`\n",
+            );
+        }
     }
     text.push_str("=== END WORKTREES ===");
     Some(text)
+}
+
+/// Полная строка одного worktree.
+fn worktree_line(item: &bars_protocol::WorktreeStatus) -> String {
+    let branch = match &item.branch {
+        Some(branch) => format!("branch {branch}"),
+        None => "detached".to_string(),
+    };
+    let mut line = format!("- {} · {branch} · {}", item.name, item.path);
+    if let Some(reason) = &item.locked {
+        if reason.is_empty() {
+            line.push_str(" · locked");
+        } else {
+            let _ = write!(line, " · locked: \"{reason}\"");
+        }
+    }
+    let delta = &item.delta;
+    let state = match delta.state {
+        bars_protocol::DeltaState::None => "delta: none (built on first use)".to_string(),
+        bars_protocol::DeltaState::Building => match (delta.done, delta.total) {
+            (Some(done), Some(total)) => format!("delta: building {done} of {total}"),
+            _ => "delta: building".to_string(),
+        },
+        bars_protocol::DeltaState::Ready => {
+            format!("delta: ready, {} documents differ", delta.documents)
+        }
+        bars_protocol::DeltaState::Error => format!(
+            "delta: error{}",
+            delta
+                .error
+                .as_deref()
+                .map(|error| format!(" ({error})"))
+                .unwrap_or_default()
+        ),
+    };
+    let _ = write!(line, " · {state}");
+    if item.current {
+        line.push_str(" [session]");
+    }
+    line
 }
 
 /// Часть GRAPH сводки `bars_status` и блок графа внутри части INDEX.
@@ -1750,7 +1840,7 @@ mod tests {
 
     #[test]
     fn worktrees_part_lists_branch_lock_delta_and_session() {
-        assert_eq!(worktrees_part(&[]), None);
+        assert_eq!(worktrees_part(&[], false), None);
         let mut first = worktree(
             "quorum",
             Some("feat/quorum"),
@@ -1759,7 +1849,7 @@ mod tests {
         first.current = true;
         let mut second = worktree("api-avatar", None, bars_protocol::DeltaState::None);
         second.locked = Some("на флешке".into());
-        let text = worktrees_part(&[first, second]).unwrap();
+        let text = worktrees_part(&[first, second], true).unwrap();
         assert_eq!(
             text,
             "=== WORKTREES (2) ===\n\
@@ -1767,6 +1857,64 @@ mod tests {
              - api-avatar · detached · C:/runs/api-avatar · locked: \"на флешке\" · delta: none (built on first use)\n\
              === END WORKTREES ==="
         );
+    }
+
+    #[test]
+    fn worktrees_part_without_wt_is_compact() {
+        use bars_protocol::DeltaState;
+
+        let mut items: Vec<_> = (0..25)
+            .map(|n| worktree(&format!("idle{n}"), None, DeltaState::None))
+            .collect();
+        items.extend((0..11).map(|n| worktree(&format!("done{n}"), None, DeltaState::Ready)));
+        items.push(worktree("broken", None, DeltaState::Error));
+        let mut session = worktree("mine", None, DeltaState::None);
+        session.current = true;
+        items.push(session);
+        let text = worktrees_part(&items, false).unwrap();
+        assert!(
+            text.starts_with(
+                "=== WORKTREES (38) ===\ndelta: none 26, building 0, ready 11, error 1\n- mine · "
+            ),
+            "{text}"
+        );
+        assert!(text.contains("\n- broken · "), "{text}");
+        assert_eq!(text.matches("\n- ").count(), 10, "{text}");
+        assert!(text.contains("not shown: 3 more with a delta\n"), "{text}");
+        assert!(
+            text.contains("others, names only: idle0, idle1, "),
+            "{text}"
+        );
+        assert!(text.contains("idle19\nnot shown: 5 names\n"), "{text}");
+        assert!(!text.contains("C:/runs/idle"), "{text}");
+        assert!(text.contains("pass wt=<name>"), "{text}");
+    }
+
+    fn occurrences_output(truncated: &str, offset: u64) -> DiskTextOutput {
+        serde_json::from_value(json!({
+            "documents": [{"path":"docs/a.md", "module":".", "title":"A", "revision":"r",
+                "hits_total":9, "has_more":true,
+                "hits":[{"line":1, "column":1, "length":1, "text":"x", "ranges":[]}]}],
+            "docs_total":1, "hits_total":9, "truncated":truncated, "skipped":[], "elapsed_ms":0,
+            "requested":{}, "applied":{"limit_docs":20, "limit_hits":500, "offset":offset},
+            "clamped":false, "limit_reasons":[]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn occurrences_tell_how_to_continue() {
+        let text = occurrences(&occurrences_output("docs", 0));
+        assert!(
+            text.contains("document list cut at 20, there is no next page: raise limit (max 100) or narrow with in=\n"),
+            "{text}"
+        );
+        let text = occurrences(&occurrences_output("hits", 0));
+        assert!(text.contains("cut at 500 hits"), "{text}");
+        // Курсор продолжения накапливает смещение.
+        let text = occurrences(&occurrences_output("page", 105));
+        assert!(text.contains("\"offset\":106"), "{text}");
+        assert!(!text.contains("there is no next page"), "{text}");
     }
 
     #[test]

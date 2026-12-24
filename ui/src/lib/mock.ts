@@ -1,5 +1,5 @@
 // Заглушка воркера для просмотра интерфейса в браузере (`npm run dev`) и для проверок без Tauri.
-// Сцена выбирается параметром адреса: `?scene=empty|indexing|consent|reindex-required|worker-down|provider|missing|cosine|rerank-failed|no-signal`.
+// Сцена выбирается параметром адреса: `?scene=empty|indexing|consent|reindex-required|worker-down|provider|missing|cosine|rerank-failed|no-signal|slow-search|model-loading`.
 
 import { BarsError } from "./types";
 import { clone } from "./settings-logic";
@@ -314,7 +314,8 @@ let savedSettings: SettingsDoc = {
 
 function activity(): ActivityOutput {
   if (scene() !== "indexing" && scene() !== "consent" && scene() !== "notifications") {
-    return { paused: false, running: null, queue: [], problems: [] };
+    const models_loading = scene() === "model-loading" ? ["BAAI/bge-m3"] : [];
+    return { paused: false, running: null, queue: [], problems: [], models_loading };
   }
   const t = Math.floor(Date.now() / 1000) % 100;
   return {
@@ -457,7 +458,7 @@ export async function mockCall(method: string, params: Record<string, unknown>):
     case "register":
       return { project: projects()[0] };
     case "search": {
-      await delay(180);
+      await delay(scene() === "slow-search" || scene() === "model-loading" ? 8000 : 180);
       if (status(String(params.project ?? params.cwd)).state === "reindex_required") throw new BarsError("Нужна переиндексация: модель индекса отличается от выбранной. Разрешите переиндексацию проекта.", "reindex_required", -32004);
       if (scene() === "provider") throw new BarsError("провайдер https://api.example.com не ответил: 401", "provider_error", -32008);
       const query = String(params.query ?? "").toLowerCase();

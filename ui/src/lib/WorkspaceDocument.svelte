@@ -21,7 +21,18 @@
   const view = $derived(splitView(project));
   let doc = $state<ViewedDocument | null>(null), error = $state("");
   // Т-29: документ открывается в редакторе исходного Markdown; глаз переключает его на рендер.
-  let source = $state(true), outline = $state(true);
+  let source = $state(true);
+  // Плавающая структура закрывает текст: выбор запоминается, без выбора в узкой панели она закрыта.
+  const OUTLINE_KEY = "bars-editor-outline", OUTLINE_MIN_WIDTH = 700;
+  let outlineChoice = $state<boolean | null>(null);
+  let width = $state(0);
+  try { const stored = localStorage.getItem(OUTLINE_KEY); if (stored !== null) outlineChoice = stored === "1"; } catch { /* хранилище недоступно */ }
+  // Ширина 0 — панель ещё не измерена или скрыта.
+  const outline = $derived(outlineChoice ?? (width === 0 || width >= OUTLINE_MIN_WIDTH));
+  function showOutline(open: boolean) {
+    outlineChoice = open;
+    try { localStorage.setItem(OUTLINE_KEY, open ? "1" : "0"); } catch { /* хранилище недоступно */ }
+  }
   let body = $state<HTMLDivElement>();
   let editor = $state<ReturnType<typeof Editor>>();
   let buffer = $state<EditorBuffer | null>(null);
@@ -149,6 +160,19 @@
     if (source) { if (line > 0) editor?.scrollToLine(line); return; }
     body?.querySelector("#hit")?.scrollIntoView({ block: "center" });
   }
+  /** «Найти в документе»: в рендере редактора нет, поэтому сначала показывается исходный текст. */
+  async function findInDocument() {
+    if (!doc || doc.missing) return;
+    if (!source) { source = true; await tick(); }
+    editor?.openSearch();
+  }
+  const findCommand = { "document.find": { run: findInDocument, reason: () => doc && !doc.missing ? undefined : "Документ ещё не открыт" } };
+  // Клавишу обрабатывает сам документ: так она работает и в отдельном окне, где нет маршрута команд.
+  function findKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || keybindings.recording || keybindings.match(event)?.id !== "document.find") return;
+    event.preventDefault();
+    void findInDocument();
+  }
   function goToHeading(line: number) { source = true; void tick().then(() => scroll(line)); }
   /** Команды строки структуры (меню и список действий): переход и ссылка `[[Документ#Заголовок]]`. */
   const headingCommands = (heading: { line: number; label: string }) => ({
@@ -168,7 +192,8 @@
   $effect(() => { void source; void hit.first_line; void doc; void tick().then(() => scroll(hit.first_line)); });
 </script>
 
-<section class="document" bind:this={section} aria-label={hit.title} data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions: клавиши всплывают из редактора и элементов документа. -->
+<section class="document" bind:this={section} bind:clientWidth={width} tabindex="-1" onkeydown={findKey} use:commandAdapter={findCommand} aria-label={hit.title} data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
   <header data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "header"}><div><b>{doc?.title ?? hit.title}</b>{#if view.wt}<span class="wt-tag" data-testid="worktree-tag">worktree · {view.wt}</span>{/if}<small>{hit.path}</small></div>
     {#if status}<span class="status" role="status" data-status={buffer?.status}>{status}</span>{/if}
     {#if source && buffer && buffer.status !== "readonly"}<button class="tool-toggle" title="Панель разметки" aria-label="Панель разметки" aria-pressed={toolbar} onclick={toggleToolbar}>Aa</button>{/if}
@@ -226,13 +251,14 @@
         {/if}
       </div>{/if}
     </footer>
-    {#if outline}<nav class="outline" aria-label="Структура документа"><button class="close" aria-label="Скрыть структуру" onclick={() => outline = false}>×</button>{#each headings as h (`${h.line}:${h.label}`)}<button data-menu-kind="heading" use:commandAdapter={headingCommands(h)} onclick={() => goToHeading(h.line)}>{h.label}</button>{/each}</nav>
-    {:else}<button class="outline-open" title="Показать структуру" onclick={() => outline = true}>☷</button>{/if}
+    {#if outline}<nav class="outline" aria-label="Структура документа"><button class="close" aria-label="Скрыть структуру" onclick={() => showOutline(false)}>×</button>{#each headings as h (`${h.line}:${h.label}`)}<button data-menu-kind="heading" use:commandAdapter={headingCommands(h)} onclick={() => goToHeading(h.line)}>{h.label}</button>{/each}</nav>
+    {:else}<button class="outline-open" title="Показать структуру" onclick={() => showOutline(true)}>☷</button>{/if}
   {/if}
 </section>
 
 <style>
   .document { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--panel); min-width: 0; min-height: 0; }
+  .document:focus { outline: none; }
   header { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 6px 10px; }
   header div { flex: 1; min-width: 0; } b, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } b { font-size: 13px; } small { font: 10px var(--mono); color: var(--muted); }
   button { border: 0; background: transparent; color: var(--muted); padding: 3px 6px; border-radius: 4px; } button:hover { background: var(--accent-soft); color: var(--accent-text); }

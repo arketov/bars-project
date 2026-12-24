@@ -2,7 +2,7 @@
 //!
 //! `notify` смотрит корень документации рекурсивно, события копятся в `notify-debouncer-full`
 //! (500 мс) и уходят одной пачкой в `sink`. Фильтр отбрасывает всё, чего индексация не видит:
-//! не `.md`, папки с точки, `BARS_INSTRUCTION.md`.
+//! не `.md`, имена с точки (кроме `.md`-файлов), `BARS_INSTRUCTION.md`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,7 +135,8 @@ pub fn is_relevant(docs_dir: &Path, path: &Path) -> bool {
     }
     match Path::new(last.as_os_str()).extension() {
         Some(extension) => extension.eq_ignore_ascii_case("md"),
-        None => true,
+        // Сама папка с точки: `.bars` меняется от записи SQLite и зациклила бы проверку.
+        None => !last.as_os_str().to_string_lossy().starts_with('.'),
     }
 }
 
@@ -236,6 +237,28 @@ mod tests {
             &EventKind::Create(CreateKind::File)
         ));
         assert!(!is_relevant(&root, &root.join("bars_instruction.MD")));
+    }
+
+    #[test]
+    fn dotted_entries_of_a_project_root_documentation_are_ignored() {
+        use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
+        let project = PathBuf::from("proj");
+        let root = project.join(".");
+        for name in [".bars", ".git", ".worktree", ".bars/index.sqlite-wal"] {
+            let path = project.join(name);
+            assert!(!is_relevant(&root, &path), "{name}");
+            for kind in [
+                EventKind::Create(CreateKind::Any),
+                EventKind::Remove(RemoveKind::Any),
+                EventKind::Modify(ModifyKind::Any),
+                EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+                EventKind::Any,
+            ] {
+                assert!(!event_relevant(&root, &path, &kind), "{name} {kind:?}");
+            }
+        }
+        assert!(is_relevant(&root, &project.join(".notes.md")));
+        assert!(is_relevant(&root, &project.join("module")));
     }
 
     fn collect(rx: &mpsc::Receiver<WatchEvent>, wanted: &Path) -> bool {

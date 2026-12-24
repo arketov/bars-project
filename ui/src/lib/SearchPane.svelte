@@ -205,6 +205,11 @@
           </Banner>
         {/if}
         {#if app.searching}
+          <p class="muted searching">
+            <span role="status">Ищем…</span>
+            {#if app.searchSeconds >= 2}<span aria-hidden="true">{app.searchSeconds} с</span>{/if}
+            <button class="ghost sm" title="Окно перестанет ждать ответ. Уже начатый расчёт может довершиться в фоне." onclick={() => app.cancelSearch()}>Отменить</button>
+          </p>
           {#if app.waitingModel}
             <Banner
               kind="acc"
@@ -214,11 +219,11 @@
               <button class="ghost sm" onclick={() => app.searchWords()}>Искать по словам сейчас</button>
             </Banner>
             <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
-          {:else}
-            <p role="status" class="muted">Ищем…</p>
           {/if}
         {:else if app.searchError}
           <SearchError error={app.searchError} />
+        {:else if app.searchCancelled}
+          <p class="start muted" role="status">Поиск отменён</p>
         {:else if results}
           {#if results.semantic_error}
             <Banner
@@ -304,6 +309,7 @@
   .save-warning { border: 1px solid var(--mid); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 12px; overflow-wrap: anywhere; }
   .save-warning p { margin: 0; }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .searching { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
   .top { padding: 8px 12px; width: 100%; max-width: 664px; margin: 0 auto; }
   .ask { max-width: 920px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px 12px 10px 16px; transition: border-color .15s, box-shadow .15s; }
   .ask:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }

@@ -548,13 +548,17 @@ impl ModelSlot {
         self.run(f)
     }
 
-    /// То же для запроса поиска: встаёт в очередь перед пачками индексации.
+    /// То же для запроса поиска: встаёт в очередь перед пачками индексации. В `waited` — сколько
+    /// запрос ждал мьютекс модели.
     fn with_priority<R>(
         &self,
+        waited: &mut Duration,
         f: impl FnOnce(&mut (dyn Embedder + Send)) -> Result<R, EmbedError>,
     ) -> Result<R, EmbedError> {
+        let started = Instant::now();
         self.waiting_queries.fetch_add(1, Ordering::SeqCst);
         let mut guard = lock(&self.model);
+        *waited = started.elapsed();
         self.waiting_queries.fetch_sub(1, Ordering::SeqCst);
         self.load_and_run(&mut guard, f)
     }
@@ -611,16 +615,27 @@ pub struct SharedEmbedder {
     slot: Arc<ModelSlot>,
     /// Обновляется после каждого обращения к модели: размерность внешней модели узнаётся из ответа.
     fingerprint: ModelFingerprint,
+    /// Сколько последний вектор запроса ждал мьютекс модели.
+    query_wait: Option<Duration>,
 }
 
 impl SharedEmbedder {
     fn new(slot: Arc<ModelSlot>) -> Self {
         let fingerprint = slot.known_fingerprint();
-        Self { slot, fingerprint }
+        Self {
+            slot,
+            fingerprint,
+            query_wait: None,
+        }
     }
 
     pub fn slot(&self) -> &Arc<ModelSlot> {
         &self.slot
+    }
+
+    /// Ожидание мьютекса модели последним вектором запроса; `None` — запроса не было.
+    pub fn query_wait(&self) -> Option<Duration> {
+        self.query_wait
     }
 
     fn refresh(&mut self) {
@@ -669,7 +684,12 @@ impl Embedder for SharedEmbedder {
     }
 
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
-        let vector = self.slot.with_priority(|model| model.embed_query(text))?;
+        let mut waited = Duration::ZERO;
+        let vector = self
+            .slot
+            .with_priority(&mut waited, |model| model.embed_query(text));
+        self.query_wait = Some(waited);
+        let vector = vector?;
         self.refresh();
         Ok(vector)
     }
@@ -728,27 +748,37 @@ impl RerankSlot {
 #[derive(Clone)]
 pub struct SharedReranker {
     slot: Arc<RerankSlot>,
+    /// Сколько последний rerank ждал мьютекс модели.
+    wait: Option<Duration>,
 }
 
 impl SharedReranker {
     pub fn slot(&self) -> &Arc<RerankSlot> {
         &self.slot
     }
+
+    /// Ожидание мьютекса модели последним rerank; `None` — его не было.
+    pub fn wait(&self) -> Option<Duration> {
+        self.wait
+    }
 }
 
 impl SharedReranker {
     /// Загружает модель, если она ещё не загружена.
     fn prepare(&self) -> Result<(), RerankError> {
-        self.with(|_| Ok(()))
+        self.with(&mut Duration::ZERO, |_| Ok(()))
     }
 
     // Загрузка и использование непрерывно держат model-lock: reaper не может
     // забрать модель между prepare и inference.
     fn with<R>(
         &self,
+        waited: &mut Duration,
         f: impl FnOnce(&mut (dyn Reranker + Send)) -> Result<R, RerankError>,
     ) -> Result<R, RerankError> {
+        let started = Instant::now();
         let mut guard = lock(&self.slot.model);
+        *waited = started.elapsed();
         if guard.model.is_none() {
             lock(&self.slot.runtime).state = "loading";
             match (self.slot.loader)() {
@@ -780,7 +810,10 @@ impl Reranker for SharedReranker {
         lock(&self.slot.runtime).execution.clone()
     }
     fn rerank(&mut self, query: &str, documents: &[&str]) -> Result<Vec<f32>, RerankError> {
-        self.with(|model| model.rerank(query, documents))
+        let mut waited = Duration::ZERO;
+        let scores = self.with(&mut waited, |model| model.rerank(query, documents));
+        self.wait = Some(waited);
+        scores
     }
 }
 
@@ -1122,6 +1155,7 @@ impl Models {
         {
             return SharedReranker {
                 slot: Arc::clone(&existing.slot),
+                wait: None,
             };
         }
         let provider = Arc::clone(&self.provider);
@@ -1161,7 +1195,7 @@ impl Models {
         });
         drop(current);
         drop(retired);
-        SharedReranker { slot }
+        SharedReranker { slot, wait: None }
     }
 }
 
@@ -1479,6 +1513,19 @@ mod tests {
     }
 
     #[test]
+    fn shared_models_remember_the_wait_for_the_model_mutex() {
+        let models = Models::new(FakeProvider::new("m1"));
+        let mut embed = models.embedder(&settings()).unwrap();
+        let mut rerank = models.reranker(&settings());
+        assert!(embed.query_wait().is_none());
+        assert!(rerank.wait().is_none());
+        embed.embed_query("борщ").unwrap();
+        rerank.rerank("борщ", &["борщ"]).unwrap();
+        assert!(embed.query_wait().is_some());
+        assert!(rerank.wait().is_some());
+    }
+
+    #[test]
     fn disabled_rerank_waits_for_busy_slot_and_keeps_embed() {
         let models = Models::new(FakeProvider::new("m1"));
         let mut embed = models.embedder(&settings()).unwrap();
@@ -1605,6 +1652,7 @@ mod tests {
                 model: Mutex::new(Resident::default()),
                 runtime: Mutex::new(SlotRuntime::default()),
             }),
+            wait: None,
         };
         rerank.prepare().unwrap();
         drop(take_idle(

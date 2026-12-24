@@ -5,6 +5,7 @@
   import { appearance } from "./appearance.svelte";
   import { colorVar, documentColor, folderColor, folderIcon, keyOf } from "./appearance";
   import { treeCommandAdapter } from "./tree-commands";
+  import { plural } from "./format";
   import { checkState, type TreeNode } from "./tree";
   import TreeRow from "./TreeRow.svelte";
 
@@ -21,6 +22,7 @@
   const styleKey = $derived(keyOf(node.path));
   const color = $derived(colorVar(isDir ? folderColor(appearance.data, styleKey) : documentColor(appearance.data, styleKey)));
   const icon = $derived(isDir ? folderIcon(appearance.data, styleKey) : null);
+  const fragments = $derived(`${node.chunks} ${plural(node.chunks, ["фрагмент", "фрагмента", "фрагментов"])}`);
   const title = $derived(node.path === "." ? "корень документации" : isDir ? `${node.path}/` : node.path.replace(/^\.\//, ""));
   /** Т-32: имя папки работает как файл — открывает её Index.md и раскрывает папку; клик по чекбоксу отмечает область поиска. */
   function openFolder() {
@@ -83,7 +85,7 @@
         <button class="nested-open" onclick={() => void app.select(node.nested!.path)}>Открыть проект</button>
       {/if}
     {/if}
-    <span class="ct" title={node.indexed === false ? "Ещё не в индексе" : undefined}>{node.indexed === false ? "—" : node.chunks}</span>
+    <span class="ct" title={node.indexed === false ? "Ещё не в индексе" : fragments} aria-label={node.indexed === false ? "Ещё не в индексе" : fragments}>{node.indexed === false ? "—" : node.chunks}</span>
   </div>
   {#if isDir && open}
     <div class="kids">

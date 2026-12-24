@@ -5,6 +5,9 @@
 use super::*;
 use serde_json::Value;
 
+/// Предел вхождений за вызов у воркера (`handler/disk_read.rs`).
+const MAX_OCCURRENCE_HITS: usize = 500;
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
     /// The task question in the user's language, after the subject is clear — not a template like
@@ -24,9 +27,11 @@ pub struct SearchArgs {
     /// project. A path with no documents is an error listing the nearest folders.
     #[serde(default)]
     pub r#in: Vec<String>,
-    /// How many results to return (occurrences: how many documents, then continue with cursor).
+    /// How many results to return. occurrences: how many documents (default 20, max 100); there
+    /// is no next page of documents — raise it or narrow with in.
     pub limit: Option<u32>,
-    /// Opaque continuation from the previous answer (occurrences pages).
+    /// occurrences only: cursor printed by the previous answer; continues the hits inside that
+    /// one document, never lists further documents. Repeat the same query with it.
     pub cursor: Option<String>,
     /// Result volume: auto (default, first results in full, the rest as lines and excerpts),
     /// full — every result in full, brief — result lines only.
@@ -57,7 +62,8 @@ pub struct GraphSearchArgs {
     pub r#in: Vec<String>,
     /// Result volume: auto (default), full or brief.
     pub detail: Option<Detail>,
-    /// Opaque continuation from the previous answer (occurrences pages).
+    /// occurrences only: cursor printed by the previous answer; continues the hits inside that
+    /// one document, never lists further documents. Repeat the same query with it.
     pub cursor: Option<String>,
     /// Service check: usual results, demand is not recorded in New Topics.
     #[serde(default)]
@@ -138,7 +144,8 @@ impl BarsMcp {
                 files: Vec::new(),
                 paths,
                 limit_docs: args.limit.map(|value| value as usize),
-                limit_hits: None,
+                // Максимум воркера: список документов страницами не продолжается.
+                limit_hits: Some(MAX_OCCURRENCE_HITS),
                 path: cursor.path,
                 offset: cursor.offset,
                 revision: cursor.revision,
@@ -275,7 +282,9 @@ impl BarsMcp {
                        chunk id and returns similar sections of OTHER documents plus documents \
                        linking to the source. (3) Occurrences: occurrences=true finds every \
                        occurrence of one exact string on disk (query is the string, /pattern/ \
-                       for regex), paginated by cursor. Narrow the scope with in: path prefixes \
+                       for regex): up to limit documents (default 20, max 100), 500 hits, \
+                       5 per document; cursor continues the hits inside one document; a cut \
+                       document list has no next page. Narrow the scope with in: path prefixes \
                        (features, features/search, adr/0007.md); nested folders work, several \
                        prefixes union; unclear kind of knowledge — search the whole project and \
                        widen after weak results. wt searches a git worktree of the project \

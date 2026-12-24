@@ -35,3 +35,9 @@ it('пересечения контекстов и защищённые комб
   expect(invalid({code:'KeyF',modifiers:['Alt']},'windows')).toBeTruthy();
   expect(invalid({code:'KeyF',modifiers:['Meta']},'windows')).toBeTruthy();
 });
+
+it('«Найти в документе» действует и стоит на Ctrl+F', () => {
+  const command=catalog.find(c=>c.id==='document.find')!;
+  expect(command.future).toBeUndefined();
+  expect(signature(bindingFor(command,{},'windows'))).toBe('Control+KeyF');
+});

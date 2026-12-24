@@ -13,6 +13,7 @@ mod history;
 mod links;
 mod project_filter;
 mod query_slice;
+mod search_log;
 mod session_info;
 mod text_search;
 mod topics;
@@ -435,6 +436,7 @@ impl WorkerHandler {
         ),
         RpcError,
     > {
+        let search_started = std::time::Instant::now();
         let (project, view) = self.usable_view(&params.target)?;
         let status = self.worker.status(&project).map_err(worker_error)?;
         if status.state == ProjectState::ReindexRequired {
@@ -476,6 +478,7 @@ impl WorkerHandler {
         let deadline = tokio::time::Instant::now() + wait;
         let mut semantic = true;
         let mut rerank_requested = false;
+        let models_started = std::time::Instant::now();
         loop {
             match self
                 .worker
@@ -531,6 +534,7 @@ impl WorkerHandler {
         // Rerank-модель, пока она скачивается, поиск не ждёт: выдача идёт без неё. Ожидание идёт
         // до замка проекта, чтобы не держать его и не задерживать подмену индекса.
         let mut skipped_rerank = None;
+        let mut skipped_code = None;
         let mut reranker = None;
         if settings.rerank.enabled {
             // Как и embed: скачанную модель, которая грузится в память, ждём до общего предела.
@@ -547,6 +551,7 @@ impl WorkerHandler {
             match readiness {
                 Readiness::Ready => reranker = Some(self.worker.models().reranker(&settings)),
                 Readiness::Loading { percent } => {
+                    skipped_code = Some("model_loading");
                     history::applied_field(
                         "rerank_fallback_reason",
                         serde_json::json!("model_loading"),
@@ -556,6 +561,7 @@ impl WorkerHandler {
                     ));
                 }
                 Readiness::Failed(failure) => {
+                    skipped_code = Some("model_unavailable");
                     history::applied_field(
                         "rerank_fallback_reason",
                         serde_json::json!("model_unavailable"),
@@ -564,6 +570,7 @@ impl WorkerHandler {
                 }
             }
         }
+        let model_load = models_started.elapsed();
         // «Новые темы»: допуск и область определяются до поиска, чтобы очистка списка во время
         // поиска отклонила запоздавшее наблюдение. Диагностика и CLI спроса не создают.
         let context = crate::new_topics::current_context();
@@ -598,7 +605,9 @@ impl WorkerHandler {
         // Замок держится на всё время поиска: подмена индекса при полной переиндексации ждёт,
         // пока поиски дочитают (`worker.md`, «Индекс проекта в воркере»).
         let project_gate = self.worker.gate(&project).map_err(worker_error)?;
+        let gate_started = std::time::Instant::now();
         let gate = project_gate.clone().read_owned().await;
+        let gate_wait = gate_started.elapsed();
         let graph_requested = graph_budgets.is_some();
         let datasets = self.graph_cache.clone();
         let excluded_cache = self.wt_excluded.clone();
@@ -641,7 +650,7 @@ impl WorkerHandler {
                 _ => IndexView::single(&index),
             };
             // Нет rerank-модели или она не отработала: выдача идёт без неё, причина — в ответе.
-            let reranker = reranker.as_mut().map(|model| model as &mut dyn Reranker);
+            let rerank_model = reranker.as_mut().map(|model| model as &mut dyn Reranker);
             let mut related = None;
             let mut fallback = None;
             // Без вектора запроса связанные источники не добавляются (нет косинуса кандидатов).
@@ -705,7 +714,7 @@ impl WorkerHandler {
                         search_in_view(
                             &view,
                             &mut embedder,
-                            reranker,
+                            rerank_model,
                             &settings.search,
                             &request,
                             Some(&mut expand),
@@ -718,7 +727,7 @@ impl WorkerHandler {
                         search_in_view(
                             &view,
                             &mut embedder,
-                            reranker,
+                            rerank_model,
                             &settings.search,
                             &request,
                             None,
@@ -737,7 +746,7 @@ impl WorkerHandler {
                 search_in_view(
                     &view,
                     &mut embedder,
-                    reranker,
+                    rerank_model,
                     &settings.search,
                     &request,
                     None,
@@ -745,13 +754,26 @@ impl WorkerHandler {
                     None,
                 )
             };
-            result.map(|result| (result, related, fallback, wt_stats, wt_open_error))
+            let stages = search_log::SearchStages {
+                model_load,
+                gate: gate_wait,
+                embed_wait: embedder.query_wait(),
+                rerank_wait: reranker.as_ref().and_then(|model| model.wait()),
+                embed_device: semantic
+                    .then(|| bars_core::models::Embedder::execution(&embedder).actual)
+                    .flatten(),
+                rerank_device: reranker.as_ref().and_then(|model| model.execution().actual),
+                ..search_log::SearchStages::default()
+            };
+            result.map(|result| (result, related, fallback, wt_stats, wt_open_error, stages))
         })
         .await
         .map_err(internal)?
         .map_err(search_error)?;
-        let (mut response, related, fallback, wt_stats, wt_open_error) = response;
-        if response.rerank_error.is_some() {
+        let (mut response, related, fallback, wt_stats, wt_open_error, mut stages) = response;
+        stages.core = response.timings;
+        let rerank_failed = response.rerank_error.is_some();
+        if rerank_failed {
             history::applied_field(
                 "rerank_fallback_reason",
                 serde_json::json!("rerank_execution_failed"),
@@ -792,6 +814,11 @@ impl WorkerHandler {
             rerank_error,
             semantic_error: (!semantic).then(|| SEMANTIC_UNAVAILABLE.to_string()),
         };
+        stages.total = search_started.elapsed();
+        if let Some(code) = search_log::rerank_fallback_code(rerank_failed, skipped_code) {
+            log::warn!("{}", search_log::fallback_line(code, stages.total));
+        }
+        log::debug!("{}", search_log::done_line(output.results.len(), &stages));
         // Только успешный поиск с нулём результатов при готовом индексе без известной ошибки обновления
         // (NT-02): индексация, очередь и техническая ошибка пробелом не считаются.
         // Выдача без смысловой части пробелом знаний не считается: пустой результат мог дать вектор.
@@ -1415,7 +1442,11 @@ impl WorkerHandler {
             .map(|snapshot| (snapshot.path, snapshot.name))
             .collect();
         let name_of = |path: &Path| names.get(path).cloned().unwrap_or_default();
+        let mut models_loading: Vec<String> =
+            self.worker.models().loading_ids().into_iter().collect();
+        models_loading.sort();
         ActivityOutput {
+            models_loading,
             paused: self.worker.is_paused(),
             running: self.worker.progress().map(|progress| RunningJob {
                 embed_device: progress.embed_device,
@@ -1848,21 +1879,12 @@ impl WorkerHandler {
                 "hello не доходит до обработчика",
             )),
             Call::Search(params) => {
-                let start = std::time::Instant::now();
                 let result = self.search(params).await;
-                match &result {
-                    Ok(out) if out.rerank_error.is_some() => {
-                        log::warn!("Поиск выполнен без rerank; подробности — в ответе поиска")
-                    }
-                    Ok(out) => log::debug!(
-                        "Поиск завершён: {} результатов, {} мс",
-                        out.results.len(),
-                        start.elapsed().as_millis()
-                    ),
-                    Err(error) => log::warn!(
+                if let Err(error) = &result {
+                    log::warn!(
                         "Поиск не выполнен: код {}; подробности — в ответе поиска",
                         error.code
-                    ),
+                    );
                 }
                 result.map(|out| output_value(&out))
             }

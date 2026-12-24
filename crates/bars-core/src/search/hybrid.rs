@@ -4,6 +4,7 @@
 //! Т-25).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use rusqlite::params_from_iter;
 use rusqlite::types::Value;
@@ -110,6 +111,21 @@ pub struct SearchResponse {
     pub query_vector: Option<Vec<f32>>,
     /// Запрос после разбора операторов («понято как»).
     pub understood: ParsedQuery,
+    /// Время этапов — для журнала воркера, клиентам не отдаётся.
+    pub timings: SearchTimings,
+}
+
+/// Время этапов одного поиска.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SearchTimings {
+    /// Вектор запроса вместе с ожиданием модели; `None` — вектор не считался.
+    pub embed: Option<Duration>,
+    /// Отбор кандидатов.
+    pub candidates: Duration,
+    /// Rerank вместе с чтением текстов и ожиданием модели; `None` — не запускался.
+    pub rerank: Option<Duration>,
+    /// Пар «запрос — кусок», отданных в rerank.
+    pub rerank_pairs: usize,
 }
 
 /// Раздел пула ниже порога оценки (ступенчатая выдача агентского слоя): строка «слабые совпадения»
@@ -259,11 +275,15 @@ pub fn search_in_view(
             rerank_error: None,
             query_vector: None,
             understood: plan.parsed,
+            timings: SearchTimings::default(),
         });
     }
 
+    let mut timings = SearchTimings::default();
     let query_vector = if semantic {
+        let started = Instant::now();
         let mut vector = embedder.embed_query(&plan.parsed.text)?;
+        timings.embed = Some(started.elapsed());
         let expected = embedder.fingerprint().dim;
         if vector.len() != expected {
             return Err(EmbedError::Dimension {
@@ -278,6 +298,7 @@ pub fn search_in_view(
         None
     };
 
+    let started = Instant::now();
     let gathered = gather(
         view,
         &scope,
@@ -288,10 +309,13 @@ pub fn search_in_view(
         expansion,
     )?;
     let candidate_modules = view.count_candidate_modules(&gathered.ids())?;
+    timings.candidates = started.elapsed();
 
     let mut rerank_error = None;
     let mut rerank_scores = None;
     if let Some(reranker) = reranker {
+        timings.rerank_pairs = gathered.pool.len().min(planned.rerank_candidates);
+        let started = Instant::now();
         match rerank_scores_of(
             view,
             reranker,
@@ -302,6 +326,7 @@ pub fn search_in_view(
             Ok(scores) => rerank_scores = Some(scores),
             Err(error) => rerank_error = Some(error.to_string()),
         }
+        timings.rerank = Some(started.elapsed());
     }
 
     let mut applied = if rerank_error.is_some() {
@@ -347,6 +372,7 @@ pub fn search_in_view(
         rerank_error,
         query_vector,
         understood: plan.parsed,
+        timings,
     })
 }
 

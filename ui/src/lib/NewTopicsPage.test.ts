@@ -218,6 +218,7 @@ it("«Проверить все» показывает N из M и позвол�
 it("первая строка дерева «Новые темы» стоит выше всех папок, не зависит от фильтра документов и открывает экран", async () => {
   app.view = "main";
   app.topicsOpen = false;
+  app.activePanel = "search";
   app.tree = [];
   app.topics.bind(null);
   app.topics.bind(project.path);
@@ -238,7 +239,13 @@ it("первая строка дерева «Новые темы» стоит в
   expect(app.view).toBe("main");
   expect(app.topicsOpen).toBe(true);
   expect(app.selected).toBe(selectedBefore);
+  // Открытой панели мало: строка подсвечена, пока панель активна.
+  expect(host.querySelector(".topics-row")?.getAttribute("aria-current")).toBeNull();
+  app.activePanel = "topics"; flushSync();
   expect(host.querySelector(".topics-row")?.getAttribute("aria-current")).toBe("true");
+  app.activePanel = "search"; flushSync();
+  expect(host.querySelector(".topics-row")?.getAttribute("aria-current")).toBeNull();
+  expect(app.topicsOpen).toBe(true);
   app.filter = "";
 });
 

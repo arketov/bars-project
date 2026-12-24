@@ -889,7 +889,30 @@ fn failed_rerank_falls_back_to_cosine_and_says_why() {
         );
         assert_eq!(response.applied.score_kind, ScoreKind::Cosine);
         assert_eq!(response.applied.results, 5);
+        // Упавший rerank тоже занял время.
+        assert!(response.timings.rerank.is_some());
     }
+}
+
+#[test]
+fn search_reports_stage_timings() {
+    let (_dir, index, mut embedder) = project();
+
+    let plain = run(&index, &mut embedder, &request("поиск")).unwrap();
+    assert!(plain.timings.embed.is_some());
+    assert!(plain.timings.rerank.is_none());
+    assert_eq!(plain.timings.rerank_pairs, 0);
+
+    let reranked = search(
+        &index,
+        &mut embedder,
+        Some(&mut KeywordReranker),
+        &open_settings(),
+        &request("поиск"),
+    )
+    .unwrap();
+    assert!(reranked.timings.rerank.is_some());
+    assert!(reranked.timings.rerank_pairs > 0);
 }
 
 #[test]

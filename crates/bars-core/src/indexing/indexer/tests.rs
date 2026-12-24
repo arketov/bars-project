@@ -423,6 +423,10 @@ fn stage17_series_stops_with_report_and_cancellation_keeps_report() {
         panic!()
     };
     assert!(matches!(*source, IndexingError::ConsecutiveFailures));
+    assert_eq!(
+        source.to_string(),
+        "Остановлено: три документа подряд не удалось эмбеддить"
+    );
     assert!(report.aborted);
     assert_eq!(report.problems.len(), 3);
     assert_eq!(model.calls, 12);
@@ -479,6 +483,10 @@ fn stage17_incomplete_rebuild_never_swaps_even_with_last_document_failure() {
         || panic!("swap must not run"),
     )
     .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Полная переиндексация не применена: часть документов не удалось эмбеддить"
+    );
     let IndexingError::Incomplete(report) = error else {
         panic!()
     };

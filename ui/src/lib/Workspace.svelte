@@ -27,6 +27,7 @@
   let host: HTMLDivElement, api: DockviewApi;
   let zones: WorkspaceZones;
   let ready = $state(false), menu = $state(false), active = $state("search");
+  $effect(() => { app.activePanel = active; });
   let globalSearch: GlobalSearch, parking: HTMLDivElement, searchSurface: HTMLDivElement, navigationSurface: HTMLDivElement;
   let column: HTMLDivElement;
   let globalOpen = false;

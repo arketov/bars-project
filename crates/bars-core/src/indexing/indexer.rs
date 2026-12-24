@@ -144,9 +144,9 @@ pub enum IndexingError {
         report: Box<UpdateReport>,
         source: Box<IndexingError>,
     },
-    #[error("Full rebuild not applied: documents failed to embed")]
+    #[error("Полная переиндексация не применена: часть документов не удалось эмбеддить")]
     Incomplete(Box<UpdateReport>),
-    #[error("Stopped after 3 consecutive documents failed to embed")]
+    #[error("Остановлено: три документа подряд не удалось эмбеддить")]
     ConsecutiveFailures,
     #[error(transparent)]
     Storage(#[from] StorageError),

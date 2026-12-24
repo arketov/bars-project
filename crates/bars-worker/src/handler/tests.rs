@@ -995,6 +995,7 @@ async fn window_gets_activity_tree_and_pause_from_the_handler() {
     assert!(activity.paused);
     assert!(activity.running.is_none());
     assert_eq!(activity.queue.len(), 1);
+    assert!(activity.models_loading.is_empty());
     assert_eq!(activity.queue[0].name, "alpha");
     assert_eq!(activity.queue[0].kind, JobKind::Check);
     assert_eq!(activity.queue[0].priority, JobPriority::Explicit);

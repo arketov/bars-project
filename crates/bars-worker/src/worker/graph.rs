@@ -292,7 +292,7 @@ impl Worker {
                     }
                     Ok(Ok(AttemptResult::Retry(delay))) => (Some(delay), false, false),
                     Ok(Err(e)) => {
-                        log::warn!("Задание графа не завершено: {e}");
+                        log::warn!("Задание графа не завершено: {}: {e}", project.display());
                         (None, true, false)
                     }
                     Err(e) => {
@@ -600,7 +600,7 @@ impl Attempt<'_> {
                 AttemptResult::Done
             }),
             Err(error) => {
-                log::warn!("Задание графа не завершено: {error}");
+                log::warn!("Задание графа не завершено: {}: {error}", project.display());
                 if matches!(error, GraphError::StaleRef(_)) && inputs::key(project, &index)? != key
                 {
                     // Правка во время подготовки: ждём новой тишины и начинаем один раз.

@@ -133,6 +133,9 @@
       ? projectDot(app.project, app.progressOf(app.project.path), app.waitingOf(app.project.path), app.activity?.problems.find(p => p.project === app.project?.path))
       : null,
   );
+  /** Пока список проектов ни разу не получен, «Нет проектов» было бы неправдой. */
+  const listed = $derived(app.projectsLoaded || app.projects.length > 0);
+  const unlisted = $derived(app.workerDown ? "Нет связи с воркером" : "Загрузка…");
   const hasTree = $derived(!!app.project && app.project.state !== "unavailable");
 
   async function pick(path: string) {
@@ -161,7 +164,7 @@
         <span class="pn"><b>{app.project.qualified_name ?? app.project.name}</b><small>{app.project.path}{app.project.docs_root === "." ? "" : `\\${app.project.docs_root}`}</small></span>
       {:else}
         <span class="dot off"></span>
-        <span class="pn"><b>Нет проектов</b><small>добавьте первый проект</small></span>
+        <span class="pn">{#if listed}<b>Нет проектов</b><small>добавьте первый проект</small>{:else}<b>{unlisted}</b>{/if}</span>
       {/if}
       <Icon name="chevron-down" size={14} />
     </button>
@@ -217,16 +220,18 @@
           {/each}
           {#if app.projects.length && switcherRows.length === 0}<p class="none" role="status">Ничего не найдено</p>{/if}
         </div>
-        <div class="pmenu-sep"></div>
-        <button
-          class="padd"
-          onclick={() => {
-            menuOpen = false;
-            void app.addProject();
-          }}
-        >
-          <Icon name="plus" size={14} width={2.4} />Добавить проект…
-        </button>
+        {#if listed}
+          <div class="pmenu-sep"></div>
+          <button
+            class="padd"
+            onclick={() => {
+              menuOpen = false;
+              void app.addProject();
+            }}
+          >
+            <Icon name="plus" size={14} width={2.4} />Добавить проект…
+          </button>
+        {/if}
       </div>
     {/if}
   </div>
@@ -245,8 +250,8 @@
       {#each app.treeProblems as problem}<p class="none" role="status">{problem.path}{problem.path ? ": " : ""}{problem.reason}</p>{/each}
       <button
         class="topics-row"
-        class:on={app.topicsOpen}
-        aria-current={app.topicsOpen ? "true" : undefined}
+        class:on={app.activePanel === "topics"}
+        aria-current={app.activePanel === "topics" ? "true" : undefined}
         aria-label={app.topics.count === null ? "Новые темы" : `Новые темы: активных ${app.topics.count}`}
         title="Вопросы, для которых не нашлись материалы"
         onclick={() => app.openTopics()}
@@ -257,8 +262,8 @@
       </button>
       <button
         class="topics-row"
-        class:on={app.auditsOpen}
-        aria-current={app.auditsOpen ? "true" : undefined}
+        class:on={app.activePanel === "audits"}
+        aria-current={app.activePanel === "audits" ? "true" : undefined}
         aria-label={app.audits.newCount ? `Аудиты: новых находок ${app.audits.newCount}` : "Аудиты"}
         title="Битые ссылки и повторы в документации"
         onclick={() => app.openAudits()}
@@ -296,9 +301,9 @@
           <span class="pn"><b>{project.name}</b><small>{d.text}</small></span>
         </div>
       {:else}
-        <div class="none">Пока ни одного</div>
+        <div class="none" role="status">{listed ? "Пока ни одного" : unlisted}</div>
       {/each}
-      <button class="ladd" onclick={() => app.addProject()}><Icon name="plus" size={14} width={2.4} />Добавить проект…</button>
+      {#if listed}<button class="ladd" onclick={() => app.addProject()}><Icon name="plus" size={14} width={2.4} />Добавить проект…</button>{/if}
     </div>
   {/if}
 

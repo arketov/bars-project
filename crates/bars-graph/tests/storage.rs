@@ -885,3 +885,86 @@ fn schema_v2_moves_to_v3_without_touching_the_graph_and_without_delta_base() {
     .unwrap();
     assert_ne!(stamp, store::revision_stamp(&db).unwrap());
 }
+
+/// Триггеры чтения с текстом прежних сборок v2: без `WHEN` и без лишнего пробела перед `BEGIN`.
+fn released_v2(db: &Connection) {
+    db.execute_batch(
+        "DROP TRIGGER graph_read_graph_parts_INSERT; DROP TRIGGER graph_read_graph_parts_UPDATE; DROP TRIGGER graph_read_graph_parts_DELETE;
+         DROP TABLE graph_parts; DROP INDEX graph_edge_evidence_evidence;
+         DELETE FROM graph_meta WHERE key='delta_base';
+         UPDATE graph_meta SET value='2' WHERE key='schema_version';",
+    )
+    .unwrap();
+    for table in [
+        "graph_meta",
+        "graph_sources",
+        "graph_nodes",
+        "graph_edges",
+        "graph_evidence",
+        "graph_aux",
+        "graph_edge_evidence",
+        "graph_node_sources",
+        "documents",
+        "meta",
+    ] {
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            db.execute_batch(&format!(
+                "DROP TRIGGER graph_read_{table}_{event};
+                CREATE TRIGGER graph_read_{table}_{event} AFTER {event} ON {table} BEGIN
+                SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM graph_revisions WHERE id=1) THEN RAISE(ABORT,'missing graph revisions') END;
+                UPDATE graph_revisions SET read_revision=read_revision+1 WHERE id=1; END;"
+            ))
+            .unwrap();
+        }
+    }
+}
+
+fn trigger_sql(db: &Connection, name: &str) -> String {
+    db.query_row(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1",
+        [name],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn released_v2_triggers_are_read_and_replaced_on_the_way_to_v3() {
+    let (mut db, data, manifest) = setup();
+    store::publish(&mut db, &data, &manifest).unwrap();
+    released_v2(&db);
+    // Чтение не мигрирует, но и не падает.
+    assert_eq!(
+        store::status(&db).unwrap().snapshot.as_deref(),
+        Some(data.snapshot.as_str())
+    );
+    assert!(!trigger_sql(&db, "graph_read_graph_nodes_INSERT").contains("publishing"));
+    let before = store::revision_stamp(&db).unwrap().unwrap();
+
+    store::ensure_schema(&mut db).unwrap();
+
+    assert!(trigger_sql(&db, "graph_read_graph_nodes_INSERT").contains("publishing"));
+    assert_eq!(store::load(&db).unwrap().snapshot, data.snapshot);
+    // Входы сходства не менялись: пересчитывать его миграция не заставляет.
+    assert_eq!(
+        store::revision_stamp(&db).unwrap().unwrap().input,
+        before.input
+    );
+    store::publish(&mut db, &data, &manifest).unwrap();
+    assert_eq!(parts_count(&db), data.parts.len() as i64);
+}
+
+#[test]
+fn unknown_trigger_text_is_still_rejected_in_v2() {
+    let (mut db, data, manifest) = setup();
+    store::publish(&mut db, &data, &manifest).unwrap();
+    released_v2(&db);
+    db.execute_batch(
+        "DROP TRIGGER graph_read_graph_nodes_INSERT;
+        CREATE TRIGGER graph_read_graph_nodes_INSERT AFTER INSERT ON graph_nodes BEGIN SELECT 1; END;",
+    )
+    .unwrap();
+    assert!(store::status(&db).is_err());
+    assert!(store::ensure_schema(&mut db).is_err());
+    assert!(!has_object(&db, "graph_parts"));
+}

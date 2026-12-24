@@ -236,6 +236,7 @@ fn rebuild_project(
 }
 
 fn indexing_failure(error: IndexingError) -> Outcome {
+    let text = error.to_string();
     match error {
         IndexingError::Partial { report, source } => Outcome::Interrupted {
             report: *report,
@@ -244,7 +245,7 @@ fn indexing_failure(error: IndexingError) -> Outcome {
         },
         IndexingError::Incomplete(report) => Outcome::Interrupted {
             report: *report,
-            message: "Full rebuild not applied: documents failed to embed".into(),
+            message: text,
             cancelled: false,
         },
         IndexingError::Swap {

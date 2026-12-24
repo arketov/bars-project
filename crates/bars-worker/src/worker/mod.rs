@@ -2032,7 +2032,10 @@ impl Inner {
                     || docs.is_error(&owner, document)
             }));
         }
-        log::info!("Начата индексация: {}", path.display());
+        // Обычная проверка пишет в журнал только итог, и только если было что писать.
+        if rebuild {
+            log::info!("Начата полная переиндексация: {}", path.display());
+        }
         let result = tokio::task::spawn_blocking(move || {
             let env = JobEnv {
                 bars_home: &worker.config.bars_home,
@@ -2079,15 +2082,27 @@ impl Inner {
                 "Индексация завершилась ошибкой: {}; подробности — в отчёте задания",
                 path.display()
             ),
-            Outcome::Interrupted { .. } => log::warn!(
-                "Индексация прервана: {}; подробности — в отчёте задания",
-                path.display()
+            Outcome::Interrupted { report, .. } => log::warn!(
+                "Индексация прервана: {}; добавлено {}, изменено {}, удалено {}; подробности — в отчёте задания",
+                path.display(),
+                report.added,
+                report.changed,
+                report.removed
             ),
             Outcome::Updated(report) if !report.problems.is_empty() => log::warn!(
-                "Индексация завершена с проблемами: {}; файлов с ошибками: {}",
+                "Индексация завершена с проблемами: {}; добавлено {}, изменено {}, удалено {}, файлов с ошибками: {}",
                 path.display(),
+                report.added,
+                report.changed,
+                report.removed,
                 report.problems.len()
             ),
+            // trace в файл не попадает: проверка без изменений не засоряет журнал.
+            Outcome::Updated(report)
+                if !rebuild && report.added + report.changed + report.removed == 0 =>
+            {
+                log::trace!("Индексация без изменений: {}", path.display())
+            }
             Outcome::Updated(report) => log::info!(
                 "Индексация завершена: {}; добавлено {}, изменено {}, удалено {}",
                 path.display(),

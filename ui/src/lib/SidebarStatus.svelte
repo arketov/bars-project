@@ -8,7 +8,8 @@
   function statusText(): [string, string] {
     const status = app.status;
     const running = app.activity?.running;
-    if (!app.project) return ["Нет проектов", ""];
+    // До первого списка проектов «Нет проектов» было бы неправдой.
+    if (!app.project) return [app.projectsLoaded ? "Нет проектов" : app.workerDown ? "Нет связи с воркером" : "Загрузка…", ""];
     if (running && running.project === app.project.path) {
       const percent = app.progressOf(app.project.path);
       return percent === null ? ["Индексация", "обход папки"] : ["Индексация", `проект ${percent} %`];

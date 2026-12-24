@@ -352,13 +352,24 @@ Linked worktree — вторая рабочая копия того же git-р�
 
 ### bars_status: часть WORKTREES
 
-У проекта-владельца ответ получает часть **[новое]** `WORKTREES` (как PROJECT, INDEX и остальные, со своей ошибкой при сбое):
+У проекта-владельца ответ получает часть `WORKTREES` (как PROJECT, INDEX и остальные). Служебный текст — английский. У проекта с сотней worktree полные строки всех заняли бы десятки тысяч знаков, поэтому без `wt` часть сокращена:
 
 ```
-WORKTREES (2)
-- worker-wt-quorum · ветка feat/quorum · C:\repos\…\worker-wt-quorum · дельта готова, 2 документа отличаются [сессия]
-- api-avatar · detached · …\api-avatar · locked: «на флешке» · дельты нет (строится при первом обращении)
+=== WORKTREES (40) ===
+delta: none 37, building 0, ready 2, error 1
+- quorum · branch feat/quorum · C:/runs/quorum · delta: ready, 2 documents differ [session]
+- api-avatar · detached · C:/runs/api-avatar · locked: "на флешке" · delta: error (…)
+- …
+others, names only: run-01, run-02, …, run-20
+not shown: 17 names
+pass wt=<name> for one worktree, or list all with `bars-cli status --json`
+=== END WORKTREES ===
 ```
+
+- Сводка — число worktree по состояниям дельты.
+- Полные строки — только у worktree сессии и тех, чья дельта `error`, `building` или `ready`, в этом порядке; не больше 10, число скрытых печатается.
+- Остальные — только имена без путей, не больше 20, число скрытых печатается с подсказкой про `wt=<имя>` и `bars-cli`.
+- С `wt` сокращения нет: полные строки всего, что вернул воркер (с именем или путём — один этот worktree, с `"."` — все живые).
 
 Поля каждой строки (структура `WorktreeStatus`, JSON `bars-cli status --json`): `name`, `path`, `branch` (или `null` при `detached`), `locked` (причина или `null`), `delta`: `state` (`none`/`building`/`ready`/`error`), `documents` — число документов в дельте, `done` и `total` при `building`, `pending` — пересчитываемые пути, `error`; `current: true`, если это worktree сессии. Живые worktree без дельты перечисляются, но не создают её: `bars_status` без `refresh` дельту не строит. Фильтр `bars_status` по подстроке (Т-50) сопоставляет имя, путь и ветку worktree и возвращает владельца, у которого совпал worktree.
 

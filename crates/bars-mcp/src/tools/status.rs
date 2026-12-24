@@ -101,7 +101,8 @@ impl BarsMcp {
         let mut view_note = None;
         let part = match self.call_observed(&index, Some(&original)).await {
             Ok(output) => {
-                worktrees = render::worktrees_part(&output.worktrees);
+                let narrowed = bars_protocol::wt_value(args.wt.as_deref()).is_some();
+                worktrees = render::worktrees_part(&output.worktrees, narrowed);
                 view_note = bars_protocol::view_worktree(args.wt.as_deref(), &output.worktrees)
                     .map(|item| bars_protocol::owner_only_note(&item.name));
                 render::status(&output)
@@ -215,7 +216,9 @@ impl BarsMcp {
                        GRAPH. An error in one part is printed in that part and does not cancel \
                        the rest. refresh=true starts an index freshness check first (with wt, \
                        a check of that git worktree: the first access builds its index delta). \
-                       WORKTREES lists the project's git worktrees; wt narrows it to one. \
+                       WORKTREES summarizes the project's git worktrees: full lines only \
+                       for the session one and those with a delta, names for the rest; \
+                       wt narrows it to one. \
                        all=true lists all registered projects. \
                        filter=text lists only registry projects whose name or path contains the \
                        text (subprojects and worktrees included). When the index needs reindexing \

@@ -29,7 +29,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions: ограничение Tab модальным слоем. -->
-<dialog bind:this={dialog} class:scope-open={scopeOpen} class:completed={app.searching || app.results !== null || app.searchError !== null || app.project?.state === 'reindex_required'} aria-label="Глобальный поиск" onkeydown={trap} oncancel={(event) => { event.preventDefault(); close(); }}>
+<dialog bind:this={dialog} class:scope-open={scopeOpen} class:completed={app.searching || app.searchCancelled || app.results !== null || app.searchError !== null || app.project?.state === 'reindex_required'} aria-label="Глобальный поиск" onkeydown={trap} oncancel={(event) => { event.preventDefault(); close(); }}>
   <div class="modal-controls"><b>{app.project?.name ?? 'bars'}</b><button class="scope-toggle" aria-expanded={scopeOpen} onclick={() => scopeOpen = !scopeOpen}>Область</button><button class="close-search" aria-label="Закрыть поиск" onclick={() => close()}><Icon name="close" size={15} /></button></div>
   <div class="modal-body"><div class="tree-host" bind:this={treeHost}></div><div class="search-host" bind:this={searchHost}></div></div>
 </dialog>

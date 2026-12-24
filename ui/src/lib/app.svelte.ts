@@ -46,8 +46,8 @@ export type DocumentReference = Pick<SearchHit, "path" | "title" | "first_line" 
 
 const PROJECT_KEY = "bars-project";
 const SCORES_KEY = "bars-search-scores";
-/** Через сколько поиск считается ждущим модель и показывает баннер с кнопкой «по словам». */
-const MODEL_WAIT_BANNER_MS = 2500;
+/** Через сколько идущий поиск начинает спрашивать воркер, не грузится ли модель. */
+const MODEL_WAIT_ASK_MS = 2500;
 function readFlag(key: string): boolean {
   try { return localStorage.getItem(key) === "1"; } catch { return false; }
 }
@@ -132,8 +132,16 @@ class App {
   query = $state("");
   /** Баллы по сигналам в выдаче: переключатель «показать баллы» в параметрах поиска, выключен по умолчанию и запоминается. */
   showScores = $state(readFlag(SCORES_KEY));
-  /** Поиск ждёт загрузку модели дольше обычного: баннер с кнопкой «Искать по словам сейчас». */
+  /** Поиск идёт, а воркер грузит или скачивает модель: баннер с кнопкой «Искать по словам сейчас». */
   waitingModel = $state(false);
+  /** Сколько секунд идёт текущий поиск. */
+  searchSeconds = $state(0);
+  /** Пользователь перестал ждать поиск: выдача говорит «Поиск отменён». */
+  searchCancelled = $state(false);
+  /** Таймеры идущего поиска: счётчик секунд и опрос загрузки модели. */
+  #searchTimers: ReturnType<typeof setTimeout>[] = [];
+  /** Активная панель рабочей области: по ней дерево подсвечивает «Новые темы» и «Аудиты». */
+  activePanel = $state("");
   /** Узел, который полный граф выберет после открытия вкладки («В графе» из мини-графа). */
   graphFocus = $state<string | null>(null);
   /** Вкладка «Граф» открывается на виде запроса последнего поиска, даже если пользователь вышел из него в общий вид. */
@@ -526,6 +534,8 @@ class App {
     this.searchUnsaved = [];
     this.#selectionVersion++;
     this.#searchId++;
+    this.#stopSearchWait();
+    this.searchCancelled = false;
     this.searching = false;
     this.current = path;
     if (this.#watchTimer) this.#watch();
@@ -551,7 +561,6 @@ class App {
     this.filter = "";
     this.results = null;
     this.searchedQuery = "";
-    this.waitingModel = false;
     this.searchError = null;
     this.displayed = null;
     this.markedRequest = null;
@@ -665,15 +674,16 @@ class App {
     const scope = this.scope;
     const view = this.selectionView;
     const limit = this.count;
+    this.#stopSearchWait();
+    this.searchCancelled = false;
     this.searching = true;
-    this.waitingModel = false;
     this.searchUnsaved = [];
     this.searchError = null;
     this.results = null;
     this.displayed = null;
     const started = performance.now();
-    // Загрузка выгруженной модели занимает секунды: после паузы выдача показывает ожидание и кнопку «по словам».
-    const waitTimer = setTimeout(() => { if (searchId === this.#searchId) this.waitingModel = true; }, MODEL_WAIT_BANNER_MS);
+    // Поиск «по словам» модель не ждёт: спрашивать о ней незачем.
+    this.#watchSearch(searchId, !options.wordsOnly);
     try {
       const unsaved = editors.unsaved.some(b => b.project === project.path) ? await editors.flush(project.path) : [];
       if (searchId !== this.#searchId || this.current !== project.path) return;
@@ -720,13 +730,50 @@ class App {
       }
       if (this.searchError.kind === "model_loading") this.retrySearchLater(project.path, query);
     } finally {
-      clearTimeout(waitTimer);
       if (searchId === this.#searchId) {
-        this.waitingModel = false;
+        this.#stopSearchWait();
         this.elapsedMs = Math.round(performance.now() - started);
         this.searching = false;
       }
     }
+  }
+
+  /** Считает секунды поиска и после паузы раз в секунду спрашивает `activity`, грузится ли модель. */
+  #watchSearch(searchId: number, askModels: boolean): void {
+    const started = Date.now();
+    this.#searchTimers.push(setInterval(() => { this.searchSeconds = Math.floor((Date.now() - started) / 1000); }, 1000));
+    if (!askModels) return;
+    let asking = false;
+    const ask = async (): Promise<void> => {
+      if (asking) return;
+      asking = true;
+      try {
+        const activity = await call<ActivityOutput>("activity");
+        if (searchId === this.#searchId && this.searching) this.waitingModel = !!activity.models_loading?.length;
+      } catch { /* остаётся прежний ответ; о связи с воркером скажет общий опрос */ }
+      finally { asking = false; }
+    };
+    this.#searchTimers.push(setTimeout(() => {
+      void ask();
+      this.#searchTimers.push(setInterval(() => void ask(), 1000));
+    }, MODEL_WAIT_ASK_MS));
+  }
+
+  #stopSearchWait(): void {
+    // clearTimeout снимает и интервалы: идентификаторы у них общие.
+    this.#searchTimers.forEach((timer) => clearTimeout(timer));
+    this.#searchTimers = [];
+    this.waitingModel = false;
+    this.searchSeconds = 0;
+  }
+
+  /** «Отменить»: окно перестаёт ждать, поздний ответ отбрасывается по номеру поиска; расчёт воркера не прерывается. */
+  cancelSearch(): void {
+    if (!this.searching) return;
+    this.#searchId++;
+    this.#stopSearchWait();
+    this.searching = false;
+    this.searchCancelled = true;
   }
 
   /** «Искать по словам сейчас»: ожидающий поиск бросается, тот же запрос идёт без ожидания модели. */

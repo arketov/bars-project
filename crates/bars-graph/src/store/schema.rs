@@ -61,6 +61,13 @@ fn trigger_names() -> Vec<String> {
     names
 }
 
+fn drop_triggers(db: &Connection) -> Result<(), GraphError> {
+    for name in trigger_names() {
+        db.execute_batch(&format!("DROP TRIGGER IF EXISTS {name}"))?;
+    }
+    Ok(())
+}
+
 fn migrate(db: &Connection) -> Result<(), GraphError> {
     let names = trigger_names();
     // Не удаляем чужие зависимости: ALTER/DROP иначе могут тихо изменить их смысл.
@@ -88,9 +95,7 @@ fn migrate(db: &Connection) -> Result<(), GraphError> {
         }
     }
     drop(objects);
-    for name in names {
-        db.execute_batch(&format!("DROP TRIGGER IF EXISTS {name}"))?;
-    }
+    drop_triggers(db)?;
     create_meta(db, "graph_meta_v2")?;
     create_special(db)?;
     db.execute_batch(&format!("INSERT INTO graph_payload SELECT key,value FROM graph_meta WHERE key IN ({PAYLOAD});
@@ -122,7 +127,7 @@ fn add_parts(db: &Connection) -> Result<(), GraphError> {
             "DROP TRIGGER IF EXISTS graph_read_graph_parts_{event}"
         ))?;
     }
-    triggers_for(db, true, Some("graph_parts"))?;
+    triggers_for(db, Triggers::Install, Some("graph_parts"))?;
     set_meta(db, "schema_version", "3")?;
     Ok(())
 }
@@ -134,8 +139,36 @@ fn create_special(db: &Connection) -> Result<(), GraphError> {
     Ok(())
 }
 
-fn check_trigger(db: &Connection, sql: &str, install: bool) -> Result<(), GraphError> {
-    if install {
+/// Что делать с триггерами графа.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Triggers {
+    Install,
+    /// Текст совпадает с нынешним.
+    Check,
+    /// База v2: допустим и текст прежних сборок, где триггеры чтения без условия `WHEN`.
+    CheckV2,
+}
+
+/// Сравнение без учёта пробелов: сборки по-разному разбивали один и тот же текст.
+fn same_sql(left: &str, right: &str) -> bool {
+    let words = |sql: &str| {
+        sql.trim()
+            .trim_end_matches(';')
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    words(left) == words(right)
+}
+
+/// `released` — текст того же триггера в прежних сборках v2, если он отличался.
+fn check_trigger(
+    db: &Connection,
+    sql: &str,
+    released: Option<&str>,
+    mode: Triggers,
+) -> Result<(), GraphError> {
+    if mode == Triggers::Install {
         db.execute_batch(sql)?;
     } else {
         let name = sql.split_whitespace().nth(2).expect("static trigger SQL");
@@ -146,28 +179,30 @@ fn check_trigger(db: &Connection, sql: &str, install: bool) -> Result<(), GraphE
                 |r| r.get(0),
             )
             .optional()?;
-        if actual.as_deref().map(|s| s.trim().trim_end_matches(';'))
-            != Some(sql.trim().trim_end_matches(';'))
-        {
+        let known = actual.as_deref().is_some_and(|actual| {
+            same_sql(actual, sql)
+                || (mode == Triggers::CheckV2 && released.is_some_and(|old| same_sql(actual, old)))
+        });
+        if !known {
             return Err(invalid("отсутствует или изменён триггер графа v2"));
         }
     }
     Ok(())
 }
 
-fn triggers(db: &Connection, install: bool) -> Result<(), GraphError> {
-    triggers_for(db, install, None)
+fn triggers(db: &Connection, mode: Triggers) -> Result<(), GraphError> {
+    triggers_for(db, mode, None)
 }
 
 /// `only` — только триггеры чтения одной таблицы графа (добавление `graph_parts` при переходе на v3).
-fn triggers_for(db: &Connection, install: bool, only: Option<&str>) -> Result<(), GraphError> {
+fn triggers_for(db: &Connection, mode: Triggers, only: Option<&str>) -> Result<(), GraphError> {
     if only.is_none() && exists(db, "documents")? {
         for sql in [
             "CREATE TRIGGER graph_documents_insert AFTER INSERT ON documents BEGIN INSERT INTO graph_meta VALUES('state','stale') ON CONFLICT(key) DO UPDATE SET value='stale'; END;",
             "CREATE TRIGGER graph_documents_delete AFTER DELETE ON documents BEGIN INSERT INTO graph_meta VALUES('state','stale') ON CONFLICT(key) DO UPDATE SET value='stale'; END;",
             "CREATE TRIGGER graph_documents_change AFTER UPDATE OF hash,path ON documents WHEN OLD.hash<>NEW.hash OR OLD.path<>NEW.path BEGIN INSERT INTO graph_meta VALUES('state','stale') ON CONFLICT(key) DO UPDATE SET value='stale'; END;",
         ] {
-            check_trigger(db, sql, install)?;
+            check_trigger(db, sql, None, mode)?;
         }
     }
     for table in GRAPH_TABLES.iter().chain(INPUT_TABLES) {
@@ -191,9 +226,12 @@ fn triggers_for(db: &Connection, install: bool, only: Option<&str>) -> Result<()
             } else {
                 String::new()
             };
-            check_trigger(db,&format!("CREATE TRIGGER graph_read_{table}_{event} AFTER {event} ON {table} {filter} BEGIN
+            let read = |filter: &str| {
+                format!("CREATE TRIGGER graph_read_{table}_{event} AFTER {event} ON {table} {filter} BEGIN
                 SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM graph_revisions WHERE id=1) THEN RAISE(ABORT,'missing graph revisions') END;
-                UPDATE graph_revisions SET read_revision=read_revision+1 WHERE id=1; END;"),install)?;
+                UPDATE graph_revisions SET read_revision=read_revision+1 WHERE id=1; END;")
+            };
+            check_trigger(db, &read(&filter), Some(&read("")), mode)?;
         }
     }
     for table in INPUT_TABLES {
@@ -219,7 +257,7 @@ fn triggers_for(db: &Connection, install: bool, only: Option<&str>) -> Result<()
             };
             check_trigger(db,&format!("CREATE TRIGGER knn_inputs_{table}_{event} AFTER {event} ON {table} {filter} BEGIN
                 SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM graph_revisions WHERE id=1) THEN RAISE(ABORT,'missing graph revisions') END;
-                UPDATE graph_revisions SET knn_input_revision=knn_input_revision+1 WHERE id=1; END;"),install)?;
+                UPDATE graph_revisions SET knn_input_revision=knn_input_revision+1 WHERE id=1; END;"),None,mode)?;
         }
     }
     Ok(())
@@ -244,7 +282,12 @@ pub(super) fn validate(db: &Connection) -> Result<(), GraphError> {
     if misplaced {
         return Err(invalid("старые ключи в graph_meta v2"));
     }
-    triggers(db, false)?;
+    let mode = if v3 {
+        Triggers::Check
+    } else {
+        Triggers::CheckV2
+    };
+    triggers(db, mode)?;
     Ok(())
 }
 
@@ -258,10 +301,13 @@ pub(super) fn ensure(db: &mut Connection) -> Result<(), GraphError> {
         return Ok(());
     }
     if version == Some(2) {
-        // Переход v2 → v3: только таблица частей и её триггеры; граф не пересчитывается.
+        // Переход v2 → v3: таблица частей и нынешний текст триггеров; граф не пересчитывается.
         // Признака `delta_base` нет, поэтому первое обновление будет полным (OQ-259).
         validate(&tx)?;
+        drop_triggers(&tx)?;
+        triggers(&tx, Triggers::Install)?;
         add_parts(&tx)?;
+        validate(&tx)?;
         tx.commit()?;
         return Ok(());
     }
@@ -283,7 +329,7 @@ pub(super) fn ensure(db: &mut Connection) -> Result<(), GraphError> {
     if meta(&tx, "state")?.is_none() {
         set_meta(&tx, "state", "not_built")?;
     }
-    triggers(&tx, true)?;
+    triggers(&tx, Triggers::Install)?;
     set_meta(&tx, "schema_version", "2")?;
     add_parts(&tx)?;
     if version == Some(1)

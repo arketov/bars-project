@@ -19,7 +19,7 @@ beforeEach(() => {
   app.projects = [{ path: "C:/p", name: "Проект", docs_root: "docs", state: "ready", modules: [] }];
   app.current = "C:/p"; app.tree = []; app.selected = new Set(); app.query = "возврат";
   app.results = null; app.searchedQuery = ""; app.searching = false; app.searchError = null; app.searchUnsaved = [];
-  app.waitingModel = false; app.count = null; app.showScores = false;
+  app.waitingModel = false; app.searchSeconds = 0; app.searchCancelled = false; app.count = null; app.showScores = false;
   component = mount(SearchPane, { target: document.body }); flushSync();
 });
 afterEach(async () => { await unmount(component); document.body.replaceChildren(); vi.restoreAllMocks(); });
@@ -79,6 +79,17 @@ it("ожидание модели: баннер с кнопкой «Искать
   app.searching = true; app.waitingModel = true; flushSync();
   expect(document.body.textContent).toContain("Загружается модель поиска");
   button("Искать по словам сейчас").click(); expect(words).toHaveBeenCalled();
+});
+
+it("идёт поиск: секунды со второй и «Отменить», после отмены — «Поиск отменён»", () => {
+  app.searching = true; flushSync();
+  expect(document.querySelector(".searching")!.textContent).not.toContain(" с");
+  app.searchSeconds = 3; flushSync();
+  expect(document.querySelector(".searching")!.textContent).toContain("3 с");
+  expect(document.body.textContent).not.toContain("Загружается модель поиска");
+  button("Отменить").click(); flushSync();
+  expect(app.searching).toBe(false);
+  expect(document.body.textContent).toContain("Поиск отменён");
 });
 
 it("пусто: кнопки только тех операторов, что есть в запросе", () => {

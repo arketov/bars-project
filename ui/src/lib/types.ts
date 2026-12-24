@@ -242,6 +242,8 @@ export interface ActivityOutput {
   problems: ProjectProblems[];
   /** Очередь документов по проектам; у старого воркера поля нет. */
   documents?: ProjectDocuments[];
+  /** Встроенные модели, которые сейчас грузятся в память или скачиваются; нет поля — ничего не грузится. */
+  models_loading?: string[];
 }
 
 export interface OperationReport {

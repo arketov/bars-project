@@ -27,7 +27,7 @@ add('panel', 'Вкладки', [
 add('document', 'Документ', [
   ['document.newWindow', 'Открыть документ в новом окне'], ['document.preview', 'Исходный текст / рендер', 'Mod+Shift+KeyE', 'Этап 3.4'],
   ['document.outline', 'Показать / скрыть структуру', '', 'Этап 3.4'], ['document.links', 'Входящие / исходящие ссылки', '', 'Этап 3.5'],
-  ['document.find', 'Найти в документе', 'Mod+KeyF', 'Этап 3.4'], ['document.save', 'Сохранить сейчас', 'Mod+KeyS', 'Этап 3.4'], ['document.syntaxHelp', 'Шпаргалка Markdown', '', 'Этап 3.4'],
+  ['document.find', 'Найти в документе', 'Mod+KeyF'], ['document.save', 'Сохранить сейчас', 'Mod+KeyS', 'Этап 3.4'], ['document.syntaxHelp', 'Шпаргалка Markdown', '', 'Этап 3.4'],
 ]);
 add('document', 'Ссылки и структура', [
   ['link.copy', 'Скопировать ссылку'], ['link.createTarget', 'Создать документ по ссылке'],

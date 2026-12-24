@@ -5,6 +5,7 @@
   import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
   import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from "@codemirror/view";
   import { defaultKeymap, history, historyKeymap, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
+  import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
   import { autocompletion, closeBrackets, closeBracketsKeymap, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
   import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
   import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -96,6 +97,33 @@
     ".cm-hit": { background: "var(--accent-soft)" },
     ".cm-found-line": { borderLeft: "2px solid var(--accent)" },
     ".cm-found-label": { fontFamily: "var(--sans)", fontSize: "11px", color: "var(--accent-text)", padding: "3px 8px", borderLeft: "2px solid var(--accent)", background: "var(--accent-soft)" },
+    ".cm-panels": { background: "var(--panel-2)", color: "var(--text)" },
+    ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--line)" },
+    ".cm-panel.cm-search": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 6px", padding: "6px 30px 6px 10px", fontFamily: "var(--sans)" },
+    ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": { margin: "0", fontSize: "11.5px" },
+    ".cm-panel.cm-search label": { display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--muted)" },
+    ".cm-textfield": { background: "var(--panel)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: "5px", padding: "2px 6px" },
+    ".cm-textfield:focus": { borderColor: "var(--accent)", outline: "none" },
+    ".cm-button": { background: "var(--panel)", backgroundImage: "none", color: "var(--muted)", border: "1px solid var(--line)", borderRadius: "5px", padding: "2px 8px" },
+    ".cm-button:hover": { background: "var(--accent-soft)", color: "var(--accent-text)" },
+    ".cm-panel.cm-search [name=close]": { color: "var(--muted)", fontSize: "16px", top: "6px", right: "8px" },
+    // Панель только ищет: замену CodeMirror не показываем.
+    ".cm-panel.cm-search br, .cm-panel.cm-search [name=replace], .cm-panel.cm-search [name=replaceAll]": { display: "none" },
+    ".cm-searchMatch": { background: "var(--mid-soft)" },
+    ".cm-searchMatch.cm-searchMatch-selected": { background: "var(--accent-soft)", outline: "1px solid var(--accent)" },
+  });
+
+  const phrases = EditorState.phrases.of({
+    "Find": "Найти в документе",
+    "next": "Дальше",
+    "previous": "Назад",
+    "all": "Выделить все",
+    "match case": "Регистр",
+    "regexp": "Регулярное выражение",
+    "by word": "Слово целиком",
+    "close": "Закрыть",
+    "current match": "текущее совпадение",
+    "on line": "в строке",
   });
 
   const placement = (pos: number) => EditorView.scrollIntoView(pos, { y: "center" });
@@ -110,6 +138,11 @@
 
   export function focus(): void {
     view?.focus();
+  }
+
+  /** «Найти в документе»: открывает панель поиска CodeMirror или возвращает фокус в её поле. */
+  export function openSearch(): void {
+    if (view) openSearchPanel(view);
   }
 
   /** Выполняет команду разметки `editor.*`; без вида или в документе только для чтения ничего не делает. */
@@ -233,6 +266,8 @@
         doc: text,
         extensions: [
           undoHistory.of(history()),
+          phrases,
+          search(),
           closeBrackets(),
           autocompletion({ override: [linkSource], icons: false, defaultKeymap: true }),
           syntaxHighlighting(style),
@@ -243,6 +278,8 @@
             { key: "Backspace", run: (v) => !readonly && deleteStarPair(v) },
             ...closeBracketsKeymap,
             ...markdownKeymap,
+            // Из поиска берутся только F3 и Escape: Mod-f принадлежит команде `document.find` реестра клавиатуры.
+            ...searchKeymap.filter((binding) => binding.key === "F3" || binding.key === "Escape"),
             // Mod-i — выбор родителя; сочетание отдано команде «Курсив» из реестра клавиатуры.
             ...defaultKeymap.filter((binding) => binding.key !== "Mod-i"),
             ...historyKeymap,
