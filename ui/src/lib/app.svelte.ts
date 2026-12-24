@@ -116,6 +116,8 @@ class App {
 
   docsRoot = $state("docs");
   tree = $state.raw<TreeNode[]>([]);
+  /** Дерево текущего проекта построено по ответу: только после этого пустое `tree` значит «документов нет». */
+  treeLoaded = $state(false);
   /** Выбор области поиска хранится вместе с видом: `selectionView` — имя worktree, `null` — основной checkout. */
   selected = $state.raw<ReadonlySet<string>>(new Set());
   selectionView = $state<string | null>(null);
@@ -125,6 +127,8 @@ class App {
   worktrees = $state.raw<WorktreeStatus[]>([]);
   /** Деревья раскрытых worktree по имени (по диску W, сведения индекса — владельца и дельты). */
   wtTrees = $state.raw<Record<string, TreeNode[]>>({});
+  /** Почему дерево worktree не прочиталось: вместо бесконечной заглушки. */
+  wtErrors = $state.raw<Record<string, string>>({});
   /** Worktree, который окно сейчас показывает (дерево раскрыто, документ открыт): под него держится аренда слежения. */
   focusWt = $state<string | null>(null);
   #wtOpened = new Set<string>();
@@ -142,6 +146,8 @@ class App {
   searchCancelled = $state(false);
   /** Таймеры идущего поиска: счётчик секунд и опрос загрузки модели. */
   #searchTimers: ReturnType<typeof setTimeout>[] = [];
+  /** Отложенный автоповтор после `model_loading`: он всегда один. */
+  #retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Активная панель рабочей области: по ней дерево подсвечивает «Новые темы» и «Аудиты». */
   activePanel = $state("");
   /** Узел, который полный граф выберет после открытия вкладки («В графе» из мини-графа). */
@@ -198,7 +204,7 @@ class App {
   checking = $state(false);
   #lastHiddenPoll = 0;
   #treeSignature = "";
-  #updates = new ProjectUpdates(snapshot => this.applySnapshot(snapshot), error => { this.treeProblems = [{ path: "", reason: `Сохранён последний снимок: ${error}` }]; }, undefined, () => this.windowVisible);
+  #updates = new ProjectUpdates(snapshot => this.applySnapshot(snapshot), error => { this.treeProblems = [{ path: "", reason: this.#staleNote(error) }]; }, undefined, () => this.windowVisible);
   #disk: DiskTreeOutput | null = null;
   #index: TreeOutput | null = null;
   #snapshotKey = "";
@@ -289,6 +295,16 @@ class App {
 
   get project(): ProjectInfo | null {
     return this.projects.find((project) => project.path === this.current) ?? null;
+  }
+
+  /** Ошибка обновления: о сохранённом снимке говорится, только если он уже был. */
+  #staleNote(error: string): string {
+    return this.treeLoaded ? `Сохранён последний снимок: ${error}` : error;
+  }
+
+  /** Дерево ещё не получено и об ошибке не сообщено: показывается заглушка, а не «пусто». */
+  get treeLoading(): boolean {
+    return !this.treeLoaded && this.treeProblems.length === 0;
   }
 
   /** Дерево вида, в котором стоит выбор: основной checkout или раскрытый worktree. */
@@ -509,12 +525,13 @@ class App {
       this.status = statusPart.value as StatusOutput;
       this.applyWorktrees(this.status.worktrees ?? []);
     }
-    const errors = Object.values(snapshot.parts).flatMap(part => part.error ? [{ path: "", reason: `Сохранён последний снимок: ${part.error}` }] : []);
+    const errors = Object.values(snapshot.parts).flatMap(part => part.error ? [{ path: "", reason: this.#staleNote(part.error) }] : []);
     const disk = this.#disk, output = this.#index;
     this.treeProblems = [...(disk?.problems ?? []), ...errors];
     // При новой идентичности показываем прежнее дерево целиком с ошибкой, не смешивая части.
     if ((!disk && diskPart?.error) || (!output && indexPart?.error)) return;
     if (!output) return;
+    this.treeLoaded = true;
     const docsRoot = disk?.docs_root ?? output.docs_root;
     const signature = `${docsRoot}:${treeSignature(output.documents, disk?.revision)}`;
     if (signature === this.#treeSignature) return;
@@ -540,12 +557,14 @@ class App {
     this.#abortSearch();
     this.#searchId++;
     this.#stopSearchWait();
+    clearTimeout(this.#retryTimer);
     this.searchCancelled = false;
     this.searching = false;
     this.current = path;
     if (this.#watchTimer) this.#watch();
     this.tree = [];
     this.treeProblems = [];
+    this.treeLoaded = false;
     this.#treeSignature = "";
     this.#disk = null; this.#index = null;
     try {
@@ -559,6 +578,7 @@ class App {
     this.selectionHint = null;
     this.worktrees = [];
     this.wtTrees = {};
+    this.wtErrors = {};
     this.#wtOpened = new Set();
     this.#wtSignature = "";
     this.focusWt = null;
@@ -631,6 +651,8 @@ class App {
     if (this.focusWt === name) this.focusWt = this.#wtOpened.values().next().value ?? null;
     const { [name]: _gone, ...rest } = this.wtTrees;
     this.wtTrees = rest;
+    const { [name]: _error, ...errors } = this.wtErrors;
+    this.wtErrors = errors;
     if (this.selectionView === name) this.clearSelection();
   }
 
@@ -646,8 +668,13 @@ class App {
       if (this.current !== project || !this.#wtOpened.has(name)) return;
       const docsRoot = disk?.docs_root ?? index.docs_root;
       this.wtTrees = { ...this.wtTrees, [name]: buildTree(index.documents, docsRoot, disk ? { files: disk.files.map((file) => file.path), dirs: disk.dirs } : undefined) };
+      const { [name]: _fixed, ...errors } = this.wtErrors;
+      this.wtErrors = errors;
     } catch (error) {
-      if (this.current === project) this.flash(error instanceof Error ? error.message : String(error), true);
+      if (this.current !== project) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      if (this.#wtOpened.has(name)) this.wtErrors = { ...this.wtErrors, [name]: reason };
+      this.flash(reason, true);
     }
   }
 
@@ -670,9 +697,10 @@ class App {
   }
 
   /** Поиск. `wordsOnly` — «Искать по словам сейчас»: воркер не ждёт загрузку модели и ищет по словам запроса. */
-  async search(options: { wordsOnly?: boolean } = {}): Promise<void> {
+  async search(options: { wordsOnly?: boolean; retry?: boolean } = {}): Promise<void> {
     const project = this.project;
-    const query = this.query.trim();
+    // Автоповтор ищет то, что уже отправлено, а не то, что сейчас набрано в поле.
+    const query = (options.retry ? this.searchedQuery : this.query).trim();
     if (!project || !query) return;
     const searchId = ++this.#searchId;
     const requestId = newRequestId();
@@ -680,16 +708,20 @@ class App {
     const view = this.selectionView;
     const limit = this.count;
     this.#stopSearchWait();
+    clearTimeout(this.#retryTimer);
     this.#abortSearch();
     this.searchCancelled = false;
-    this.searching = true;
-    this.searchUnsaved = [];
-    this.searchError = null;
-    this.results = null;
-    this.displayed = null;
+    // Автоповтор не трогает экран «модель грузится»: его сменит только ответ, иначе баннер мигает.
+    if (!options.retry) {
+      this.searching = true;
+      this.searchUnsaved = [];
+      this.searchError = null;
+      this.results = null;
+      this.displayed = null;
+    }
     const started = performance.now();
     // Поиск «по словам» модель не ждёт: спрашивать о ней незачем.
-    this.#watchSearch(searchId, !options.wordsOnly);
+    if (!options.retry) this.#watchSearch(searchId, !options.wordsOnly);
     try {
       const unsaved = editors.unsaved.some(b => b.project === project.path) ? await editors.flush(project.path) : [];
       if (searchId !== this.#searchId || this.current !== project.path) return;
@@ -699,6 +731,7 @@ class App {
         // Поиск ждёт согласия на переиндексацию (error-states.md): воркеру не звоним.
         this.#notifications.resolve(`search:${project.path}`);
         this.publishNotifications();
+        this.searchError = null;
         return;
       }
       const { modules, files } = scope;
@@ -717,6 +750,7 @@ class App {
         _window: { request_id: requestId },
       });
       if (searchId !== this.#searchId || this.current !== project.path) return;
+      this.searchError = null;
       this.results = output;
       this.displayed = { requestId, project: project.path, query, modules, files, limit };
       this.markedRequest = null;
@@ -786,11 +820,14 @@ class App {
 
   /** «Отменить»: окно перестаёт ждать, поздний ответ отбрасывается по номеру поиска, воркер прерывает расчёт. */
   cancelSearch(): void {
-    if (!this.searching) return;
+    // Ждать можно и между автоповторами: экран «модель грузится» отменяется так же.
+    if (!this.searching && this.searchError?.kind !== "model_loading") return;
+    clearTimeout(this.#retryTimer);
     this.#abortSearch();
     this.#searchId++;
     this.#stopSearchWait();
     this.searching = false;
+    this.searchError = null;
     this.searchCancelled = true;
   }
 
@@ -801,9 +838,9 @@ class App {
 
   /** Пока воркер отвечает `model_loading`, тот же поиск повторяется раз в две секунды (error-states.md). */
   private retrySearchLater(path: string, query: string): void {
-    setTimeout(() => {
-      const same = this.project?.path === path && this.query.trim() === query;
-      if (same && !this.searching && this.searchError?.kind === "model_loading") void this.search();
+    this.#retryTimer = setTimeout(() => {
+      const same = this.project?.path === path && this.searchedQuery === query;
+      if (same && !this.searching && this.searchError?.kind === "model_loading") void this.search({ retry: true });
     }, 2000);
   }
 

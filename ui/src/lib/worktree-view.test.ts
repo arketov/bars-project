@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   for (const component of components.splice(0)) await unmount(component);
-  document.body.innerHTML = ""; app.clearSelection(); app.current = null; app.projects = []; app.worktrees = []; app.wtTrees = {};
+  document.body.innerHTML = ""; app.clearSelection(); app.current = null; app.projects = []; app.worktrees = []; app.wtTrees = {}; app.wtErrors = {};
   vi.clearAllMocks();
 });
 
@@ -91,6 +91,60 @@ it("worktree_folder_in_tree_and_isolated_selection: папка «worktree», в�
   await app.search();
   const last = api.call.mock.calls.filter(([method]) => method === "search").at(-1)![1];
   expect(last).not.toHaveProperty("wt");
+});
+
+it("смена проекта: пока дерево не получено — заглушка, «пусто» только после ответа, при ошибке — причина", async () => {
+  const visible = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  let answer!: (value: unknown) => void;
+  const pending = new Promise((resolve) => { answer = resolve; });
+  api.call.mockImplementation(async (method: string) => {
+    if (method === "tree") return pending;
+    if (method === "status") return null;
+    throw new Error("не нужно");
+  });
+  api.treeRead.mockResolvedValue({ status: "ok", docs_root: "docs", revision: "e", dirs: [], files: [], problems: [] });
+  const other = { ...project, name: "other", path: "C:\\w\\other" };
+  const third = { ...project, name: "third", path: "C:\\w\\third" };
+  app.projects = [project, other, third];
+  const tree = () => document.querySelector(".tree")!;
+
+  const switching = app.select(other.path); flushSync();
+  expect(tree().querySelector(".skeleton")).not.toBeNull();
+  expect(tree().textContent).not.toContain("пока нет документов");
+  expect(tree().textContent).not.toContain("Ничего не найдено");
+
+  answer({ docs_root: "docs", documents: [] });
+  await switching; await settle();
+  expect(tree().querySelector(".skeleton")).toBeNull();
+  expect(tree().textContent).toContain("пока нет документов");
+
+  api.treeRead.mockRejectedValue(new Error("Нет доступа"));
+  await app.select(third.path); await settle();
+  expect(tree().querySelector(".skeleton")).toBeNull();
+  expect(tree().textContent).toContain("Нет доступа");
+  expect(tree().textContent).not.toContain("пока нет документов");
+  app.stop();
+  visible.mockRestore();
+});
+
+it("worktree: заглушка до ответа, «пусто» после пустого ответа, при ошибке — причина", async () => {
+  folder()!.querySelector<HTMLButtonElement>(".head .caret")!.click(); flushSync();
+  let answer!: (value: unknown) => void;
+  api.treeRead.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  api.call.mockImplementation(async (method: string) => method === "tree" ? { docs_root: "docs", documents: [] } : { accepted: true });
+  items()[0].querySelector<HTMLButtonElement>(".caret")!.click(); await settle();
+  expect(items()[0].querySelector(".skeleton")).not.toBeNull();
+  expect(items()[0].textContent).not.toContain("пока ничего нет");
+
+  answer({ status: "ok", docs_root: "docs", revision: "e", dirs: [], files: [], problems: [] });
+  await settle();
+  expect(items()[0].querySelector(".skeleton")).toBeNull();
+  expect(items()[0].textContent).toContain("пока ничего нет");
+
+  api.treeRead.mockRejectedValueOnce(new Error("Корень документации недоступен"));
+  items()[1].querySelector<HTMLButtonElement>(".caret")!.click(); await settle();
+  expect(items()[1].querySelector(".skeleton")).toBeNull();
+  expect(items()[1].textContent).toContain("Корень документации недоступен");
 });
 
 it("ключ вида разбирается на проект и worktree; основной checkout ключом не меняется", () => {

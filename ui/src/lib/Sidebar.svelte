@@ -292,9 +292,11 @@
         <TreeRow {node} forceOpen={app.filter.trim() !== ""} />
       {/each}
       {#if app.worktrees.length}<WorktreeFolder />{/if}
-      {#if app.tree.length === 0}
+      {#if app.treeLoading}
+        <div class="skeleton" role="status" aria-label="Загрузка дерева"></div>
+      {:else if app.treeLoaded && app.tree.length === 0}
         <p class="none">В папке документации пока нет документов и папок.</p>
-      {:else if shown.length === 0}
+      {:else if app.tree.length && shown.length === 0}
         <p class="none">Ничего не найдено.</p>
       {/if}
     </div>
@@ -335,6 +337,7 @@
   .topics-row .nm { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topics-row .ct { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
   .topics-row .ct:not(.zero) { color: var(--accent-text); font-weight: 600; }
+  .tree .skeleton { height: 22px; margin: 4px 8px; }
   aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   .projwrap { position: relative; margin: 8px 10px; }
   .proj { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel-2); transition: border-color var(--motion-base); }

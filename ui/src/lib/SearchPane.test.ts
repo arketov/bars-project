@@ -176,6 +176,18 @@ it("ошибка поиска ведёт в журнал, ошибка само�
   button("Открыть настройки").click(); expect(settings).toHaveBeenLastCalledWith("models");
 });
 
+it("модель грузится: процент меняется в том же баннере, «Отменить» снимает его и возвращает фокус в поле", () => {
+  app.searchError = new BarsError("модель загружается", "model_loading", -32603, { percent: 40 }); flushSync();
+  const banner = document.querySelector(".results .banner")!;
+  expect(banner.textContent).toContain("Модель грузится, 40 %");
+  app.searchError = new BarsError("модель загружается", "model_loading", -32603, { percent: 70 }); flushSync();
+  expect(document.querySelector(".results .banner")).toBe(banner);
+  expect(banner.textContent).toContain("Модель грузится, 70 %");
+  button("Отменить").click(); flushSync();
+  expect(document.body.textContent).toContain("Поиск отменён");
+  expect(document.activeElement).toBe(document.querySelector("textarea"));
+});
+
 it("переиндексация не заменяет подпись области", () => {
   app.projects[0].state = "reindex_required"; flushSync();
   expect(document.querySelector(".scope")!.textContent).toContain("всём проекте");

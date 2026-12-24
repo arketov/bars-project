@@ -10,6 +10,11 @@
   const ONLY_MAIN = "только у основного checkout";
   let open = $state(false);
   let expanded = $state<ReadonlySet<string>>(new Set());
+  // Исчезнувший worktree стор уже закрыл: вернувшийся стоит свёрнутым, а не с вечной заглушкой.
+  $effect(() => {
+    const names = new Set(app.worktrees.map((item) => item.name));
+    if ([...expanded].some((name) => !names.has(name))) expanded = new Set([...expanded].filter((name) => names.has(name)));
+  });
 
   /** Подпись состояния дельты: «не проиндексирован», «строится 12 из 40», «готов, 2 отличаются», «ошибка». */
   export function deltaLabel(item: WorktreeStatus): string {
@@ -68,7 +73,13 @@
               {#each filterTree(app.wtTrees[item.name] ?? [], app.filter) as node (node.path)}
                 <TreeRow {node} wt={item.name} forceOpen={app.filter.trim() !== ""} />
               {/each}
-              {#if (app.wtTrees[item.name] ?? []).length === 0}
+              {#if !app.wtTrees[item.name]}
+                {#if app.wtErrors[item.name]}
+                  <p class="none" role="status">{app.wtErrors[item.name]}</p>
+                {:else}
+                  <div class="skeleton" role="status" aria-label="Загрузка дерева"></div>
+                {/if}
+              {:else if app.wtTrees[item.name].length === 0}
                 <p class="none">{item.delta.state === "building" ? "Дерево строится…" : "В папке документации worktree пока ничего нет."}</p>
               {/if}
             </div>
@@ -97,4 +108,5 @@
   .off { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 8px; border: 0; background: none; color: var(--faint); font-size: var(--fs-base); text-align: left; cursor: not-allowed; }
   .off small { font-size: var(--fs-xs); }
   .none { color: var(--muted); font-size: var(--fs-sm); padding: 4px 8px; margin: 0; }
+  .skeleton { height: 22px; margin: 4px 8px; }
 </style>

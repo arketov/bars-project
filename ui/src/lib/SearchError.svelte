@@ -1,18 +1,18 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { app } from "./app.svelte";
   import { call, copyText, inTauri, openPath } from "./api";
   import Banner from "./Banner.svelte";
   import { builtinModelId, screenFor, sourceOf } from "./errors";
   import type { BarsError } from "./types";
 
-  let { error }: { error: BarsError } = $props();
+  let { error, oncancel }: { error: BarsError; oncancel: () => void } = $props();
 
   const screen = $derived(screenFor(error, sourceOf(app.status?.model.settings)));
   const modelId = $derived(builtinModelId(app.status?.model.settings));
   const modelsDir = $derived(app.models?.models_dir ?? null);
 
-  onMount(() => {
+  // Не onMount: экран не пересоздаётся, когда автоповтор меняет «грузится» на ошибку.
+  $effect(() => {
     // Путь папки моделей нужен кнопке «Открыть папку моделей»; без снимка кнопка не показывается.
     if (screen.kind === "builtin" && screen.reason === "files_missing" && !app.models) void app.loadModels().catch(() => {});
   });
@@ -42,6 +42,7 @@
 <Banner kind={screen.kind === "loading" ? "acc" : "bad"} title={screen.title} text={screen.hint}>
   {#if screen.kind === "loading"}
     <button class="ghost sm" onclick={() => app.search()}>Повторить сейчас</button>
+    <button class="ghost sm" onclick={oncancel}>Отменить</button>
   {:else if screen.kind === "provider"}
     <button class="btn sm" onclick={() => app.openSettings("models")}>Открыть настройки</button>
     <button class="ghost sm" onclick={() => app.retryModelSearch()}>Повторить</button>

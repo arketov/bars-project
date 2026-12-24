@@ -258,7 +258,7 @@
             <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
           {/if}
         {:else if app.searchError}
-          <SearchError error={app.searchError} />
+          <SearchError error={app.searchError} oncancel={cancel} />
         {:else if app.searchCancelled}
           <p class="start muted"><span role="status">Поиск отменён</span> <button class="ghost sm" disabled={!app.query.trim()} onclick={retry}>Повторить</button></p>
         {:else if results}
