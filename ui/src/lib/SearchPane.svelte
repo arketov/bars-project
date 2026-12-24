@@ -311,7 +311,7 @@
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .searching { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
   .top { padding: 8px 12px; width: 100%; max-width: 664px; margin: 0 auto; }
-  .ask { max-width: 920px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px 12px 10px 16px; transition: border-color .15s, box-shadow .15s; }
+  .ask { max-width: 920px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px 12px 10px 16px; transition: border-color var(--motion-base), box-shadow var(--motion-base); }
   .ask:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
   .qrow { display: flex; gap: 10px; align-items: center; }
   .qfield { position: relative; flex: 1; min-width: 0; height: 26px; }
@@ -364,8 +364,7 @@
   .start { padding: 40px 0; text-align: center; }
   .empty.none { padding-top: 44px; }
   .applied { margin-top: 14px; font-size: 12.5px; }
-  .skeleton { height: 78px; border-radius: var(--radius); background: linear-gradient(90deg, var(--panel) 25%, var(--panel-2) 50%, var(--panel) 75%); background-size: 200% 100%; border: 1px solid var(--line); margin-bottom: 10px; animation: shimmer 1.4s linear infinite; }
-  @keyframes shimmer { to { background-position: -200% 0; } }
+  .skeleton { height: 78px; border-radius: var(--radius); border: 1px solid var(--line); margin-bottom: 10px; }
   @media (max-width: 760px) {
     .top { padding: 16px 12px 12px; }
     .results { padding: 4px 12px 64px; }

@@ -227,7 +227,6 @@
   .more { align-self: flex-start; }
   .empty-block { padding: 34px 10px; text-align: center; color: var(--muted); }
   .empty-block strong { display: block; color: var(--text); margin-bottom: 8px; }
-  .skeleton { height: 56px; background: var(--panel-2); border-radius: 10px; margin: 6px 0; animation: pulse 1s infinite alternate; }
-  @keyframes pulse { to { opacity: .45; } }
+  .skeleton { height: 56px; margin: 6px 0; }
   .ghost.sm, .btn.sm { padding: 5px 11px; font-size: 12.5px; }
 </style>

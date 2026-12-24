@@ -403,8 +403,7 @@
   .empty-block { padding: 34px 10px; text-align: center; color: var(--muted); }
   .empty-block strong { display: block; color: var(--text); margin-bottom: 8px; }
   .empty-block p { margin: 0 0 12px; font-size: 12.5px; line-height: 1.55; }
-  .skeleton { height: 56px; background: var(--panel-2); border-radius: 10px; margin: 10px 0; animation: pulse 1s infinite alternate; }
-  @keyframes pulse { to { opacity: .45; } }
+  .skeleton { height: 56px; margin: 10px 0; }
   .manage { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
   .manage summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   .collect { display: flex; align-items: center; gap: 8px; margin: 12px 0 6px; font-size: 12.5px; }

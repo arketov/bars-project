@@ -35,6 +35,10 @@
 .pbar.stripe i { background: repeating-linear-gradient(45deg, var(--accent) 0 8px, color-mix(in srgb, var(--accent) 70%, #fff) 8px 16px); background-size: 22.6px 22.6px; }
 .pbar.paused i { opacity: .55; }
 
+/* заглушка загрузки: мигает только прозрачностью; высоту и отступ задаёт экран */
+.skeleton { background: var(--panel-2); border-radius: 10px; animation: skeleton 1s ease-in-out infinite alternate; }
+@keyframes skeleton { to { opacity: .45; } }
+
 /* пустой экран */
 .empty { max-width: 520px; margin: 0 auto; text-align: center; padding: 72px 24px; }
 .empty .art { width: 64px; height: 64px; border-radius: 18px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; margin: 0 auto 18px; }

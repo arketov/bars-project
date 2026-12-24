@@ -74,7 +74,17 @@
   let status = $state<GraphStatus | null>(null);
   let limits: Limits = { ...INITIAL_LIMITS };
   let epoch = 0;
-  let statusTimer: ReturnType<typeof setInterval> | undefined;
+  /** Опрос состояния графа: каждое чтение открывает базу в воркере, поэтому часто — только пока идёт построение. */
+  const STATUS_ACTIVE_MS = 2000;
+  const STATUS_IDLE_MS = 20000;
+  /** После пуска и остановки построения опрос остаётся частым, пока воркер не показал новое состояние. */
+  const STATUS_SETTLE_MS = 10000;
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  let statusPending = false;
+  /** Повод прочитать ещё раз появился, пока шёл предыдущий запрос: его ответ мог устареть. */
+  let statusAgain = false;
+  let statusFastUntil = 0;
+  let disposed = false;
 
   let toast = $state("");
   let toastTimer = 0;
@@ -1339,6 +1349,7 @@
     try {
       await startGraphBuild(path, buildLayer);
       app.flash("Задание графа принято");
+      statusFastUntil = Date.now() + STATUS_SETTLE_MS;
       await refreshStatus();
     } catch (error) {
       app.flash(error instanceof Error ? error.message : String(error), true);
@@ -1353,6 +1364,7 @@
     try {
       await stopGraphBuild(path, job);
       app.flash("Остановка запрошена; исход появится в состоянии графа");
+      statusFastUntil = Date.now() + STATUS_SETTLE_MS;
       await refreshStatus();
     } catch (error) {
       app.flash(error instanceof Error ? error.message : String(error), true);
@@ -1427,9 +1439,12 @@
   }
 
   async function refreshStatus() {
-    if (!app.windowVisible) return;
+    clearTimeout(statusTimer);
+    if (disposed || hidden || !app.windowVisible) return;
+    if (statusPending) { statusAgain = true; return; }
     const path = project();
     if (!path) return;
+    statusPending = true;
     try {
       const value = await graphStatus(path);
       if (path !== project()) return;
@@ -1440,7 +1455,19 @@
       if (!query && ready && !loading && (changed || (loadError && loadErrorKind === "graph_not_ready"))) void load(slice.snapshot ? "refresh" : "open");
     } catch {
       // Состояние графа не прочиталось: срез и его ошибка остаются на экране.
+    } finally {
+      statusPending = false;
+      if (statusAgain) { statusAgain = false; void refreshStatus(); }
+      else scheduleStatus();
     }
+  }
+
+  /** Следующее чтение состояния; у скрытой панели таймера нет, его вернёт появление на экране. */
+  function scheduleStatus() {
+    clearTimeout(statusTimer);
+    if (disposed || hidden || !app.windowVisible) return;
+    const fast = buildControls(status).building || Date.now() < statusFastUntil;
+    statusTimer = setTimeout(() => void refreshStatus(), fast ? STATUS_ACTIVE_MS : STATUS_IDLE_MS);
   }
 
   function resetFor(path: string | null) {
@@ -1629,15 +1656,30 @@
     });
     io?.observe(host);
     document.addEventListener("visibilitychange", onVisibility);
-    statusTimer = setInterval(() => void refreshStatus(), 2000);
   });
 
   function onVisibility() {
+    const was = hidden;
     hidden = !intersecting || !app.windowVisible;
     layout?.hold(hidden);
     if (hidden && raf) { cancelAnimationFrame(raf); raf = 0; }
-    if (!hidden) schedule();
+    if (hidden) clearTimeout(statusTimer);
+    else {
+      schedule();
+      if (was) void refreshStatus();
+    }
   }
+
+  // Ревизия индекса проекта из снимка окна: сменилась — состояние графа читается сразу, своих запросов ради этого нет.
+  const indexMark = $derived(app.status?.updated_at ?? null);
+  let seenIndexMark: string | null = null;
+  $effect(() => {
+    const mark = indexMark;
+    untrack(() => {
+      if (seenIndexMark && mark && mark !== seenIndexMark) void refreshStatus();
+      seenIndexMark = mark;
+    });
+  });
 
   $effect(() => {
     void app.windowVisible;
@@ -1648,7 +1690,8 @@
     epoch++;
     queryEpoch++;
     if (raf) cancelAnimationFrame(raf);
-    if (statusTimer) clearInterval(statusTimer);
+    disposed = true;
+    clearTimeout(statusTimer);
     hostObserver?.disconnect();
     themeObserver?.disconnect();
     io?.disconnect();
@@ -2570,10 +2613,9 @@
   .dot.running { background: var(--accent); animation: pulse 1.2s infinite; }
   .dot.stopped { background: var(--mid); }
   @keyframes pulse { 50% { opacity: 0.35; } }
-  @media (prefers-reduced-motion: reduce) { .dot.running { animation: none; } }
   .inline { border: 0; background: none; padding: 0; color: var(--accent-text); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .tip { position: absolute; max-width: 240px; padding: 3px 7px; border-radius: 6px; background: var(--text); color: var(--panel); font-size: 11px; pointer-events: none; z-index: 3; box-shadow: var(--shadow); }
-  .mini-tools { position: absolute; top: 4px; right: 4px; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); opacity: 0; transition: opacity 0.15s; }
+  .mini-tools { position: absolute; top: 4px; right: 4px; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); opacity: 0; transition: opacity var(--motion-base); }
   .pg:hover .mini-tools, .mini-tools:focus-within, .pg:has(.pop) .mini-tools { opacity: 1; }
   .mini-tools button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
   .caption { position: absolute; left: 6px; right: 6px; bottom: 24px; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); box-shadow: var(--shadow); font-size: 11px; }
