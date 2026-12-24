@@ -23,10 +23,12 @@
   import UnsavedDialog from './UnsavedDialog.svelte';
   import { confirmClose, confirmProjectLeave, startFlushListener } from './unsaved.svelte';
   import { moved, movedPath } from './moved.svelte';
+  import { treeState } from './tree-state.svelte';
 
   let host: HTMLDivElement, api: DockviewApi;
   let zones: WorkspaceZones;
   let ready = $state(false), menu = $state(false), active = $state("search");
+  let menuBox: HTMLDivElement, menuButton: HTMLButtonElement;
   $effect(() => { app.activePanel = active; });
   let globalSearch: GlobalSearch, parking: HTMLDivElement, searchSurface: HTMLDivElement, navigationSurface: HTMLDivElement;
   let column: HTMLDivElement;
@@ -118,8 +120,17 @@
     try { localStorage.setItem(layoutKey(current), encodeLayout(api, sidebar, zones.state)); storageError = false; }
     catch { if (!storageError) app.flash("Не удалось сохранить раскладку", true); storageError = true; }
   }
+  function showInTree(panel: IDockviewPanel | undefined) {
+    const params = panel?.params as PanelParams | undefined;
+    if (params?.kind !== "document" || !params.hit) return;
+    const wt = splitView(params.project ?? "").wt;
+    // Мини-граф есть только у основного checkout: документ worktree центром графа не становится.
+    app.activeDocument = wt ? null : params.hit.path;
+    treeState.shown = { id: panel!.id, wt, path: params.hit.path };
+  }
   function restore(project: string | null) {
     globalSearch?.close(false);
+    treeState.shown = null;
     restoring = true;
     current = project;
     try {
@@ -134,6 +145,7 @@
       api.getPanel("settings")?.api.close(); // вкладка настроек из прежних раскладок
       zones.normalize(); zones.size();
       restoring = false; active = api.activePanel?.id ?? "";
+      showInTree(api.activePanel);
     }
     persist();
   }
@@ -176,6 +188,8 @@
     }
     incoming = undefined;
     panel.api.setActive();
+    // Уже активная вкладка не сообщает о смене, а подсветка могла быть снята.
+    showInTree(panel);
     persist();
   }
   async function reset() {
@@ -201,8 +215,9 @@
     if (ready) untrack(() => {
       if (view !== previousView || tab !== previousTab || navigation !== previousNavigation) {
         const presentingDocument = app.viewer && app.viewer !== presented;
+        const settingsClosed = previousView === "settings" && view === "main" && app.keepPanel;
         previousView = view; previousTab = tab; previousNavigation = navigation;
-        if (!presentingDocument) {
+        if (!presentingDocument && !settingsClosed) {
           globalSearch?.close(false);
           open(view === "main" ? "search" : view === "settings" ? "settings" : view);
         }
@@ -211,13 +226,18 @@
   });
   $effect(() => { const doc = app.viewer; if (ready && doc) untrack(() => {
     presented = doc;
-    const focus = globalOpen;
-    if (focus) globalSearch.close(false);
+    // Открытие из выдачи убирает нажатую кнопку из виду: фокус получает заголовок документа.
+    const focus = globalOpen || !!doc.hit.fromSearch;
+    if (globalOpen) globalSearch.close(false);
     documentPanel(doc);
     if (focus) void tick().then(() => {
       const section = [...host.querySelectorAll<HTMLElement>('section[data-document-path]')].find(node => node.dataset.documentPath === doc.hit.path);
       const target = section?.querySelector<HTMLElement>('header');
-      if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); }
+      if (!target) return;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      // Новая вкладка Dockview скрыта, пока не расставлена в следующем кадре; фокус ставится повторно.
+      if (document.activeElement !== target) requestAnimationFrame(() => target.focus({ preventScroll: true }));
     });
   }); });
   $effect(() => { const version = app.topicsVersion; if (ready) untrack(() => { if (version !== previousTopics) { previousTopics = version; if (app.topicsOpen) open("topics"); else api.getPanel("topics")?.api.close(); } }); });
@@ -251,6 +271,7 @@
       createTabComponent: () => {
         const tab = new DefaultTab();
         let stopDot: (() => void) | undefined;
+        let renamed: { dispose(): void } | undefined;
         return { element: tab.element, init(params) {
           tab.init(params); tab.element.dataset.workspacePanel = params.api.id;
           // Вкладка служебной панели — цель без документа; у вкладки документа ниже вид «file».
@@ -266,6 +287,8 @@
           });
           if (params.params.kind !== "document") return;
           const path: string = params.params.hit.path;
+          tab.element.title = path;
+          renamed = params.api.onDidParametersChange((next) => { const moved = (next as unknown as PanelParams).hit?.path; if (moved) tab.element.title = moved; });
           const tabView = splitView(String(params.params.project ?? ""));
           tab.element.dataset.documentPath = path;
           if (tabView.wt) {
@@ -291,7 +314,7 @@
             event.preventDefault();
             void confirmClose(String(params.params.project ?? app.current), path).then(ok => { if (ok) params.api.close(); });
           }, true);
-        }, dispose() { stopDot?.(); tab.dispose(); } };
+        }, dispose() { stopDot?.(); renamed?.dispose(); tab.dispose(); } };
       },
       createComponent: () => {
         const element = document.createElement("div"); element.style.height = "100%";
@@ -320,6 +343,7 @@
         if (path !== params.hit.path) panel.api.updateParameters({ ...params, hit: { ...params.hit, path } });
       }
       if (app.activeDocument) app.activeDocument = movedPath(app.activeDocument, event.from, event.to);
+      if (treeState.shown && !treeState.shown.wt) treeState.shown = { ...treeState.shown, path: movedPath(treeState.shown.path, event.from, event.to) };
       persist();
     });
     const stopTrashed = moved.subscribeTrashed(event => {
@@ -335,14 +359,13 @@
         try { zones.normalize(); zones.size(); } finally { normalizing = false; }
       }
       persist(); refreshPanels();
-    }), api.onDidRemovePanel(panel => { if (!restoring && panel.id === "topics") app.topicsOpen = false; if (!restoring && panel.id === "audits") app.auditsOpen = false; }), api.onDidActivePanelChange(event => {
+    }), api.onDidRemovePanel(panel => { if (treeState.shown?.id === panel.id) treeState.shown = null; if (!restoring && panel.id === "topics") app.topicsOpen = false; if (!restoring && panel.id === "audits") app.auditsOpen = false; }), api.onDidActivePanelChange(event => {
       const panel: IDockviewPanel | undefined = event.panel;
       active = panel?.id ?? "";
       if (panel) foreground = panel.id;
       if (!restoring) zones.activate();
       // Мини-граф показывает локальный граф активного документа; вкладка поиска или графа его не сбрасывает.
-      const hit = (panel?.params as PanelParams | undefined)?.kind === "document" ? (panel!.params as { hit?: { path?: string } }).hit : undefined;
-      if (hit?.path) app.activeDocument = hit.path;
+      showInTree(panel);
       refreshPanels();
     })];
     ready = true;
@@ -351,9 +374,14 @@
   });
 </script>
 
+<!-- Меню «Панели» закрывается щелчком мимо него и по Escape, где бы ни был фокус. -->
+<svelte:window
+  onpointerdowncapture={(event) => { if (menu && !menuBox.contains(event.target as Node)) menu = false; }}
+  onkeydown={(event) => { if (event.key === "Escape" && menu) { event.preventDefault(); menu = false; menuButton.focus(); } }}
+/>
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions: обработчик навигации дочерних ARIA-вкладок. -->
 <div class="workspace" data-active-panel={active} onkeydown={(event) => {
-  if (event.key === "Escape" && menu) { event.preventDefault(); menu = false; return; }
   const tab = event.target instanceof HTMLElement ? event.target.closest('[role="tab"]') : null;
   if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   const tabs = [...tab.closest('[role="tablist"]')!.querySelectorAll<HTMLElement>('[role="tab"]')];
@@ -369,7 +397,7 @@
     <button class:active={active === "search"} onclick={() => { app.openSearch(); open("search"); }}>Поиск</button>
     <button class:active={active === "graph"} onclick={() => open("graph")}>Граф</button>
     {#if documents.length}<button class="narrow-documents" onclick={() => api.getPanel(documents.at(-1)!.id)?.api.setActive()}>Документы</button>{/if}
-    <div class="panels-menu"><button aria-expanded={menu} onclick={() => menu = !menu}>Панели ▾</button>
+    <div class="panels-menu" bind:this={menuBox}><button bind:this={menuButton} aria-expanded={menu} onclick={() => menu = !menu}>Панели ▾</button>
       {#if menu}<div class="menu">
         {#each Object.entries(panelTitles) as [kind, title]}<button onclick={() => navigate(kind as Exclude<PanelKind, "document">)}>{title}</button>{/each}
         <hr />

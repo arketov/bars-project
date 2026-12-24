@@ -18,6 +18,7 @@
   let confirmClear = $state(false);
   let detailsHeading = $state<HTMLHeadingElement>(), clearButton = $state<HTMLButtonElement>(), cancelButton = $state<HTMLButtonElement>();
   let generation = 0, selectionVersion = 0;
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   let projectHints = $state<string[]>([]), sessionHints = $state<string[]>([]);
   let optionsNote = $state("");
   let optionsVersion = 0, optionsTimer: ReturnType<typeof setTimeout>;
@@ -79,7 +80,7 @@
       }
     } catch (e) {
       if (version !== generation) return;
-      error = `История MCP не прочитана: ${String(e)}`;
+      error = `История MCP не прочитана: ${message(e)}`;
       if (!more) page = null;
       try { const d = await loadDiagnostics(); if (version === generation) { diagnostics = d; diagnosticsError = ""; } }
       catch { if (version === generation) diagnosticsError = "Диагностика хранения также недоступна."; }
@@ -101,14 +102,14 @@
       if (clear) { confirmClear = false; legacy = null; projectHints = []; sessionHints = []; }
       await load(false, false, true);
       await tick(); if (clear) clearButton?.focus();
-    } catch (e) { error = `Изменение истории не сохранено: ${String(e)}`; }
+    } catch (e) { error = `Изменение истории не сохранено: ${message(e)}`; }
     finally { managing = false; }
   }
   async function readLegacy() {
     legacyBusy = true; legacyError = "";
     const version = generation;
     try { const rows = await loadLegacy(); if (version === generation) legacy = rows; }
-    catch (e) { if (version === generation) legacyError = String(e); }
+    catch (e) { if (version === generation) legacyError = message(e); }
     finally { legacyBusy = false; }
   }
   async function askClear() { confirmClear = true; await tick(); cancelButton?.focus(); }

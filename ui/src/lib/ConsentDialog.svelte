@@ -3,6 +3,7 @@
   import { app } from "./app.svelte";
   import { call } from "./api";
   import { isRemote, rowTime, totals, totalsText, type ConsentRow } from "./consent";
+  import { modelName, sourceName } from "./format";
   import Icon from "./Icon.svelte";
   import { settings } from "./settings.svelte";
   import type { SettingsOutput, StatusOutput, TreeOutput } from "./types";
@@ -21,15 +22,6 @@
   const indexModel = $derived(rows[0]?.indexModel ?? null);
   const settingsModel = $derived(rows[0]?.settingsModel ?? "");
   const remote = $derived(isRemote(settingsModel));
-  const modelName = (fingerprint: string | null) => fingerprint?.split(":").slice(1).join(":") ?? "—";
-  const sourceName = (fingerprint: string | null) => {
-    switch (fingerprint?.split(":")[0]) {
-      case "builtin": return "встроенная";
-      case "remote": return "удалённый провайдер";
-      case "local-openai": return "локальный адрес";
-      default: return "—";
-    }
-  };
 
   // Нативный модальный диалог держит фокус внутри себя. Начальный фокус — на «Позже», после закрытия
   // фокус возвращается туда, где был.

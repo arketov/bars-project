@@ -11,7 +11,7 @@
   const project = $derived(app.project);
   /** Очередь документов проекта (document-queue.md): приходит в ответе `activity`, который окно опрашивает само. */
   const docQueue = $derived(app.activity?.documents?.find((entry) => entry.project === project?.path) ?? null);
-  const DOC_STATE: Record<DocumentState, string> = { waiting: "ждёт паузы", queued: "в очереди", indexing: "идёт embed", error: "ошибка" };
+  const DOC_STATE: Record<DocumentState, string> = { waiting: "ждёт паузы", queued: "в очереди", indexing: "обрабатывается", error: "ошибка" };
   const DOC_SOURCE: Record<DocumentSource, string> = { explicit: "по команде", edit: "правка в bars", watch: "правка на диске", periodic: "проверка" };
 
   const waitingDocs = $derived(docQueue?.waiting ?? 0);
@@ -64,7 +64,7 @@
         {:else if files.length}
           Индекс обновлён, кроме {files.length} {files.length === 1 ? "файла" : "файлов"}: они остались с ошибкой.
         {:else}
-          Сейчас нет задания индексации. Итог последнего прохода показан отдельно.
+          Индексация сейчас не идёт.
         {/if}
       </p>
 
@@ -93,11 +93,11 @@
             <div class="stats">
               <div class="stat"><small>Разделов обработано</small><b>{running.chunks_done}</b></div>
               <div class="stat"><small>Скорость</small><b>{decimal(running.chunks_per_second, 1)} раздела/с</b></div>
-              <div class="stat"><small>Устройство embed · текущее задание</small><b>{running.embed_device === "directml" ? "DirectML" : running.embed_device === "cpu" ? "CPU" : "Пока неизвестно"}</b></div>
+              <div class="stat"><small>Считает на</small><b>{running.embed_device === "directml" ? "DirectML" : running.embed_device === "cpu" ? "процессор" : "Пока неизвестно"}</b></div>
             </div>
             <dl class="kv">
               <dt>Сейчас</dt><dd class="mono">{running.current_file ?? "—"}</dd>
-              {#if running.attempt > 0}<dt>Попытка векторизации</dt><dd>{running.attempt}/4</dd>{/if}
+              {#if running.attempt > 0}<dt>Попытка</dt><dd>{running.attempt}/4</dd>{/if}
               <dt>Ошибок в файлах</dt>
               <dd>{#if files.length}<span class="badge bad">{files.length}</span>{:else}<span class="badge ok">нет</span>{/if}</dd>
             </dl>
@@ -135,7 +135,7 @@
             <span class="badge">{docQueue.total} {plural(docQueue.total, ["документ", "документа", "документов"])}</span>
           </div>
           <p class="muted small sums">
-            Ждут паузы: {docQueue.waiting} · в очереди: {docQueue.queued} · идёт embed: {docQueue.indexing} · с ошибкой: {docQueue.error}
+            Ждут паузы: {docQueue.waiting} · в очереди: {docQueue.queued} · обрабатывается: {docQueue.indexing} · с ошибкой: {docQueue.error}
           </p>
           <div>
             {#each docQueue.documents as doc (doc.path)}
@@ -143,7 +143,7 @@
                 <div class="grow">
                   <b class="mono">{doc.path}</b>
                   <div class="why">
-                    {DOC_SOURCE[doc.source]}{#if doc.state === "waiting" && doc.due_in !== null} · embed через {doc.due_in} с{/if}
+                    {DOC_SOURCE[doc.source]}{#if doc.state === "waiting" && doc.due_in !== null} · обработка через {doc.due_in} с{/if}
                   </div>
                   {#if doc.state === "error" && doc.error}<div class="why err">{doc.error}</div>{/if}
                 </div>
@@ -184,7 +184,7 @@
               {#if last.error}<p>{last.error}</p>{/if}
               {#if last.report?.problem_paths?.length}<ul>{#each last.report.problem_paths as path}<li class="mono">{path}</li>{/each}</ul>{/if}
             {:else if !app.indexingHistoryLoading}
-              <p>Подтверждённый итог недоступен: проход ещё не выполнялся, worker перезапущен или история вытеснена. Актуальность индекса по отсутствию задания не определяется.</p>
+              <p>Подтверждённый итог недоступен: проход ещё не выполнялся или bars перезапускался. Это не подтверждает, что индекс актуален, — нажмите «Проверить сейчас».</p>
             {/if}
           </div>
         </div>
@@ -201,7 +201,7 @@
               <div class="errfile">
                 <div class="t"><Icon name="error" size={15} width={2} /><span class="mono">{file.path}</span></div>
                 <div class="m">{file.reason}. {advice(file.reason)}</div>
-                {#if file.stage === "embedding"}<div class="m">Векторизация · попыток: {file.attempts} · {file.previous_version ? "предыдущая версия сохранена" : "не проиндексирован"}</div>{/if}
+                {#if file.stage === "embedding"}<div class="m">Обработка текста · попыток: {file.attempts} · {file.previous_version ? "предыдущая версия сохранена" : "не проиндексирован"}</div>{/if}
               </div>
             {/each}
           </div>
@@ -242,7 +242,7 @@
         <div class="panel">
           <div class="cb">
             <div class="hrow">
-              <span class="muted">Сейчас ничего не индексируется. {documents(app.documentsOf(project))} в индексе.</span>
+              <span class="muted">{documents(app.documentsOf(project))} в индексе.</span>
               <span class="sp"></span>
               <button class="btn sm" disabled={app.checking} onclick={() => app.reindexCheck(project.path)}>{app.checking ? "Проверяем…" : "Проверить сейчас"}</button>
             </div>

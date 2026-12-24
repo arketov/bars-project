@@ -10,6 +10,21 @@
   import { filterTree, touchedModules } from "./tree";
   import TreeRow from "./TreeRow.svelte";
   import WorktreeFolder from "./WorktreeFolder.svelte";
+  import { rovingRows, treeState } from "./tree-state.svelte";
+
+  // Раскрытые папки дерева живут вне строк и принадлежат одному проекту.
+  let treeProject = app.current;
+  $effect(() => {
+    if (app.current !== treeProject) { treeProject = app.current; treeState.expanded.clear(); }
+  });
+  let documentFilter: HTMLInputElement | undefined = $state();
+  function filterKey(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !app.filter) return;
+    // Иначе тот же Escape закроет глобальный поиск, внутри которого стоит дерево.
+    event.preventDefault();
+    event.stopPropagation();
+    app.filter = "";
+  }
 
   let menuOpen = $state(false);
   let seenMenuRequest = app.projectsMenuRequest;
@@ -127,7 +142,7 @@
   }
 
   const shown = $derived(filterTree(app.tree, app.filter));
-  const touched = $derived(touchedModules(app.tree, app.selected));
+  const touched = $derived(touchedModules(app.selectionTree, app.selected));
   const dot = $derived(
     app.project
       ? projectDot(app.project, app.progressOf(app.project.path), app.waitingOf(app.project.path), app.activity?.problems.find(p => p.project === app.project?.path))
@@ -239,14 +254,15 @@
   {#if hasTree}
     <div class="filter-row"><label class="filter">
       <Icon name="search" size={14} width={2.4} />
-      <input placeholder="Фильтр документов" aria-label="Фильтр документов" autocomplete="off" bind:value={app.filter} />
+      <input bind:this={documentFilter} placeholder="Фильтр документов" aria-label="Фильтр документов" autocomplete="off" bind:value={app.filter} onkeydown={filterKey} />
+      {#if app.filter}<button type="button" class="filter-clear" aria-label="Очистить фильтр" title="Очистить фильтр" onclick={() => { app.filter = ""; documentFilter?.focus(); }}><Icon name="close" size={10} /></button>{/if}
     </label>
-    <button class="reset-scope" aria-label="Сбросить область поиска" title={(touched.length ? `Отмечено модулей: ${touched.length} из ${app.tree.length}` : "Ничего не отмечено — весь проект") + ". Сбросить область поиска"} onclick={() => app.clearSelection()}><Icon name="refresh" size={13} /></button>
+    <button class="reset-scope" aria-label="Сбросить область поиска" disabled={app.selected.size === 0} title={app.selected.size ? `Отмечено модулей: ${touched.length} из ${app.selectionTree.length}. Снять все галочки` : "Ничего не отмечено — поиск по всему проекту"} onclick={() => { app.clearSelection(); documentFilter?.focus(); }}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" /></svg></button>
     <button class="reset-scope" aria-label="Новый документ в корне документации" title="Новый документ в корне документации" onclick={() => entries.open("newDoc", ".")}><Icon name="doc" size={13} /></button>
     <button class="reset-scope" aria-label="Новая папка верхнего уровня" title="Новая папка в корне документации — папка верхнего уровня (модуль)" onclick={() => entries.open("newDir", ".")}><Icon name="folder" size={13} /></button></div>
 
     {#if app.selectionHint}<p class="hint" role="status" data-testid="selection-hint">{app.selectionHint}</p>{/if}
-    <div class="tree" role="tree" aria-label="Документы проекта">
+    <div class="tree" role="tree" aria-label="Документы проекта" use:rovingRows>
       {#each app.treeProblems as problem}<p class="none" role="status">{problem.path}{problem.path ? ": " : ""}{problem.reason}</p>{/each}
       <button
         class="topics-row"
@@ -265,7 +281,7 @@
         class:on={app.activePanel === "audits"}
         aria-current={app.activePanel === "audits" ? "true" : undefined}
         aria-label={app.audits.newCount ? `Аудиты: новых находок ${app.audits.newCount}` : "Аудиты"}
-        title="Битые ссылки и повторы в документации"
+        title="Битые ссылки, дубли и противоречия в документации"
         onclick={() => app.openAudits()}
       >
         <Icon name="check" size={15} width={1.7} />
@@ -352,8 +368,11 @@
   .filter { position: relative; display: block; flex: 1; min-width: 0; }
   .filter input { width: 100%; height: 24px; padding: 2px 6px 2px 24px; font-size: var(--fs-xs); border-radius: var(--r-xs); border: 1px solid var(--line); background: var(--panel-2); outline: none; }
   .filter input:focus { border-color: var(--accent); background: var(--panel); }
-  .filter :global(svg) { position: absolute; left: 6px; top: 5px; color: var(--faint); }
-  .reset-scope { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); } .reset-scope:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .filter > :global(svg) { position: absolute; left: 6px; top: 5px; color: var(--faint); }
+  .filter input:not(:placeholder-shown) { padding-right: 22px; }
+  .filter-clear { position: absolute; right: 3px; top: 3px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); }
+  .filter-clear:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .reset-scope { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); } .reset-scope:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); } .reset-scope:disabled { color: var(--faint); cursor: default; }
   .tree { flex: 1; overflow-y: auto; padding: 2px 8px 10px; min-height: 0; }
   .none { color: var(--muted); font-size: var(--fs-base); padding: 8px 10px; margin: 0; }
   .hint { margin: 0 10px 5px; padding: 4px 8px; border-radius: var(--r-sm); background: var(--mid-soft); color: var(--mid-text); font-size: var(--fs-sm); }

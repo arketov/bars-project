@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from "./app.svelte";
   import { DEFAULT_KEY_NAMES, settings } from "./settings.svelte";
   import type { EmbedDoc, RerankDoc } from "./types";
 
@@ -19,6 +20,7 @@
       cfg.api_key_name = target;
       secret = "";
       editing = false;
+      app.flash("Ключ сохранён в хранилище ОС");
     }
   }
 </script>
@@ -64,11 +66,11 @@
     <button class="ghost" onclick={() => (editing = !editing)}>{present ? "Заменить ключ…" : "Задать ключ…"}</button>
   </div>
   {#if editing}
-    <div class="keyrow">
+    <form class="keyrow" onsubmit={(event) => { event.preventDefault(); void saveKey(); }}>
       <input class="inp mono" type="password" autocomplete="off" placeholder="Вставьте ключ" bind:value={secret} />
-      <button class="btn" disabled={!secret} onclick={saveKey}>В хранилище</button>
-      <button class="ghost" onclick={() => { editing = false; secret = ""; }}>Отмена</button>
-    </div>
+      <button class="btn" type="submit" disabled={!secret}>Сохранить ключ</button>
+      <button class="ghost" type="button" onclick={() => { editing = false; secret = ""; }}>Отмена</button>
+    </form>
   {/if}
   <div class="field">
     <div class="lbl"><b>Переменная окружения</b><small>Если задана — используется вместо ключа</small></div>

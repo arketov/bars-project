@@ -63,6 +63,9 @@
     <button class="ghost sm" onclick={copyDetails}>Скопировать подробности</button>
   {:else}
     <button class="ghost sm" onclick={() => app.retryModelSearch()}>Повторить</button>
+    {#if error.kind !== "invalid_params"}
+      <button class="ghost sm" onclick={() => app.openSettings("logs")}>Открыть журнал</button>
+    {/if}
   {/if}
 </Banner>
 {#if screen.kind !== "loading"}

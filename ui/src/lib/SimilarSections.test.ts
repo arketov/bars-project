@@ -31,11 +31,11 @@ it("uses the source project and ID; defaults are the entire project and worker l
   expect(rpc).toHaveBeenCalledExactlyOnceWith("similar", { cwd: "C:/project", project: "C:/project", chunk_id: "source", modules: [] });
   expect(host.textContent).toContain("Исходный отрывок");
   expect(host.querySelectorAll("article")).toHaveLength(2);
-  click("Открыть документ"); expect(onopen).toHaveBeenCalledWith(hit("near", 0.9));
+  click("Открыть раздел"); expect(onopen).toHaveBeenCalledWith(hit("near", 0.9));
   expect(host.textContent).toContain("оценка по близости");
 });
 it("continues from a neighbor and returns to the original source", async () => {
-  show(); await settle(); click("Похожие"); await settle();
+  show(); await settle(); click("Похожие разделы"); await settle();
   expect(rpc.mock.lastCall?.[1].chunk_id).toBe("near");
   click("К исходному отрывку"); await settle(); expect(rpc.mock.lastCall?.[1].chunk_id).toBe("source");
 });
@@ -46,21 +46,21 @@ it("changes candidate modules without borrowing the main search file scope", asy
   click("Весь проект"); await settle(); expect(rpc.mock.lastCall?.[1].modules).toEqual([]);
 });
 it("filters the returned neighbors without an additional model or worker call", async () => {
-  show(); await settle(); number("Порог похожих разделов", "0.8"); await settle();
+  show(); await settle(); number("Близость не ниже для похожих разделов", "0.8"); await settle();
   expect(host.querySelectorAll("article")).toHaveLength(1); expect(rpc).toHaveBeenCalledTimes(1);
-  number("Порог похожих разделов", "1"); await settle(); expect(host.textContent).toContain("Нет соседей выше");
-  number("Порог похожих разделов", "2"); expect(host.textContent).toContain("Порог — число от 0 до 1");
+  number("Близость не ниже для похожих разделов", "1"); await settle(); expect(host.textContent).toContain("Нет разделов с такой близостью");
+  number("Близость не ниже для похожих разделов", "2"); expect(host.textContent).toContain("«Близость не ниже» — число от 0 до 1");
 });
 it("passes the requested limit and shows the actual clamped limit and indexing", async () => {
   show(); await settle(); rpc.mockResolvedValue({ ...output(), clamped: true, indexing: true, pending: 3 });
-  number("Лимит похожих разделов", "100"); await settle();
+  number("Сколько показать похожих разделов", "100"); await settle();
   expect(rpc.mock.lastCall?.[1].limit).toBe(100);
-  expect(host.textContent).toContain("лимит 5 (ограничен настройками)"); expect(host.textContent).toContain("В очереди: 3");
-  number("Лимит похожих разделов", "0"); expect(host.textContent).toContain("Лимит — целое число"); expect(rpc).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain("(не больше 5, ограничено настройками)"); expect(host.textContent).toContain("В очереди: 3");
+  number("Сколько показать похожих разделов", "0"); expect(host.textContent).toContain("«Сколько показать» — целое число"); expect(rpc).toHaveBeenCalledTimes(2);
 });
 it("distinguishes no other chunks from filtering", async () => {
   rpc.mockResolvedValue({ ...output(), results: [] }); show(); await settle();
-  expect(host.textContent).toContain("Других разделов в выбранной области нет"); expect(host.textContent).not.toContain("Нет соседей выше");
+  expect(host.textContent).toContain("Других разделов в выбранной области нет"); expect(host.textContent).not.toContain("Нет разделов с такой близостью");
 });
 it("offers a fresh search for an expired ID without replacing it automatically", async () => {
   rpc.mockRejectedValue(new BarsError("stale", "chunk_not_found")); show(); await settle();

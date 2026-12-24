@@ -25,7 +25,7 @@ function show() { const host = document.createElement("div"); document.body.appe
 const button = (h: HTMLElement, name: string) => [...h.querySelectorAll("button")].find(b => b.textContent?.trim() === name)!;
 async function change(h: HTMLElement, label: string, val: string) { const el = h.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!; el.value = val; el.dispatchEvent(new Event(el.tagName === "INPUT" ? "input" : "change", { bubbles: true })); if (el.tagName === "INPUT") el.dispatchEvent(new Event("change", { bubbles: true })); flushSync(); await settle(); }
 afterEach(async () => { for (const c of mounted.splice(0)) await unmount(c); document.body.replaceChildren(); vi.clearAllMocks(); read.mockReset(); control.mockReset(); });
-describe("Анализ MCP", () => {
+describe("Статистика MCP", () => {
   it("реальная запись MCP/IPC: инструмент, вход, применённый путь, успех, 18 строк", async () => {
     read.mockResolvedValue(realIpcPage as HistoryPage); const h = show(); await settle();
     h.querySelector<HTMLButtonElement>(".call-row")!.click(); await settle();
@@ -33,6 +33,11 @@ describe("Анализ MCP", () => {
     expect(detail.textContent).toContain("bars_read"); expect(detail.textContent).toContain("guide.md");
     expect(detail.textContent).toContain("Документ целиком"); expect(detail.textContent).toContain("Успешно · 18 строк");
     expect(detail.textContent).toContain(realIpcPage.records[0].session);
+  });
+  it("ошибка чтения показывается без префикса «Error:»", async () => {
+    read.mockRejectedValue(new Error("нет доступа")); const h = show(); await settle();
+    expect(h.textContent).toContain("История MCP не прочитана: нет доступа");
+    expect(h.textContent).not.toContain("Error:");
   });
   it("подсказки ищут по всей истории, а не загруженной странице", async () => {
     read.mockResolvedValue(historyPage()); const h = show(); await settle();

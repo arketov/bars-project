@@ -1,6 +1,6 @@
 // Диалог согласия на переиндексацию (Т-25, reindex-consent.md): строки таблицы проектов и итог по отмеченным.
 
-import { documents, duration } from "./format";
+import { documents, duration, plural } from "./format";
 import { estimate } from "./settings-logic";
 
 export interface ConsentRow {
@@ -52,7 +52,7 @@ export function rowTime(row: ConsentRow): string {
 }
 
 export function totalsText(summary: ConsentTotals): string {
-  const base = `Выбрано: ${summary.projects} · ${documents(summary.documents)} · ${summary.chunks} чанков`;
+  const base = `Выбрано: ${summary.projects} · ${documents(summary.documents)} · ${summary.chunks} ${plural(summary.chunks, ["раздел", "раздела", "разделов"])}`;
   if (summary.projects === 0) return "Ничего не выбрано";
   if (summary.seconds === null) return `${base} · ${summary.note}`;
   return `${base} · ≈ ${duration(summary.seconds)}`;

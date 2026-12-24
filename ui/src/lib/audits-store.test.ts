@@ -140,13 +140,17 @@ it("игнор и возврат вызывают API и перечитываю�
   invoke.mockImplementation(async (method) => {
     if (method === "audit_ignore") return { ignored: true };
     if (method === "audit_list") return listOf();
-    return { run_id: 7, items: [], total: 0 };
+    return { run_id: 7, items: [f, finding(2)], total: 3, next: 2 };
   });
+  await store.loadFindings("contradictions", true);
+  invoke.mockClear();
   await store.ignore("contradictions", f);
   expect(invoke).toHaveBeenCalledWith("audit_ignore", { project: P, kind: "contradictions", fingerprint: f.fingerprint, ignored: true });
-  expect(store.findings.contradictions.items).toEqual([]);
+  expect(invoke).toHaveBeenCalledWith("audit_list", { project: P });
+  // Список не перечитывается с начала: находка убрана на месте, смещение следующей страницы сдвинуто.
+  expect(invoke).not.toHaveBeenCalledWith("audit_findings", expect.anything());
+  expect(store.findings.contradictions).toMatchObject({ items: [finding(2)], total: 2, next: 1 });
   await store.ignore("contradictions", { ...f, ignored: true });
-  expect(invoke).toHaveBeenLastCalledWith("audit_findings", expect.objectContaining({ kind: "contradictions" }));
   expect(invoke).toHaveBeenCalledWith("audit_ignore", expect.objectContaining({ ignored: false }));
 });
 

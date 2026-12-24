@@ -12,7 +12,12 @@
   let opened = $state(false), query = $state(''), index = $state(0), title = $state('Список действий'), choices = $state<Choice[]>([]);
   let previous: HTMLElement | null = null;
   let more: More | undefined, extra = $state<Choice[]>([]);
-  const found = $derived(choices.filter(c => `${c.title} ${c.id}`.toLowerCase().includes(query.toLowerCase())));
+  // Каждое слово запроса ищется отдельно; доступные команды идут раньше недоступных, чтобы Enter не попадал впустую.
+  const found = $derived.by(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const matched = choices.filter(c => { const text = `${c.title} ${c.id}`.toLowerCase(); return words.every(word => text.includes(word)); });
+    return matched.sort((a, b) => Number(!!a.reason) - Number(!!b.reason));
+  });
   // Пункты по смыслу идут после совпадений по названию; документ из первой группы не повторяется.
   const rows = $derived([...found, ...extra.filter(e => !found.some(c => c.id === e.id))]);
   $effect(() => {

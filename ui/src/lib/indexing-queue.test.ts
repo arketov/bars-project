@@ -40,9 +40,9 @@ it("shows document states, the remaining pause and the failure reason", () => {
   component = mount(IndexingPage, { target: document.body }); flushSync();
   const text = document.body.textContent ?? "";
   expect(text).toContain("Документы");
-  expect(text).toContain("Ждут паузы: 1 · в очереди: 1 · идёт embed: 0 · с ошибкой: 1");
+  expect(text).toContain("Ждут паузы: 1 · в очереди: 1 · обрабатывается: 0 · с ошибкой: 1");
   expect(text).toContain("docs/a.md");
-  expect(text).toContain("embed через 18 с");
+  expect(text).toContain("обработка через 18 с");
   expect(text).toContain("правка в bars");
   expect(text).toContain("Провайдер вернул 503");
   expect(text).toContain("Правки документов ждут паузы перед индексацией: 1");

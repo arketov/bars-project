@@ -113,8 +113,41 @@ it("из карточки объединяет выбранную другую �
   select.dispatchEvent(new Event("change", { bubbles: true }));
   flushSync();
   button(host, "Объединить темы")!.click();
+  flushSync();
+  const dialog = host.querySelector("dialog")!;
+  expect(dialog.textContent).toContain("Разъединить будет нельзя");
+  expect(dialog.textContent).toContain(`Тема „${other.title}“ исчезнет`);
+  expect(invoke).not.toHaveBeenCalledWith("new_topics_merge", expect.anything());
+  button(dialog, "Объединить")!.click();
   await settle();
   expect(invoke).toHaveBeenCalledWith("new_topics_merge", { project: "C:/проект", id: 1, revision: 1, source_id: other.id, source_revision: other.revision });
+  expect(host.querySelector("dialog")).toBeNull();
+});
+
+it("«Переименовать» ставит курсор в поле, а Escape возвращает фокус на кнопку", async () => {
+  const host = show(NewTopicsPage);
+  await settle();
+  await app.topics.select(1);
+  await settle();
+  button(host, "Переименовать")!.click();
+  await settle();
+  const input = host.querySelector<HTMLInputElement>('[aria-label="Название темы"]')!;
+  expect(document.activeElement).toBe(input);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await settle();
+  expect(document.activeElement).toBe(button(host, "Переименовать"));
+});
+
+it("в узкой панели фокус переходит на «К списку» и обратно на строку темы", async () => {
+  const host = show(NewTopicsPage);
+  await settle();
+  const row = host.querySelector<HTMLButtonElement>('[data-new-topic-id="1"]')!;
+  row.click();
+  await settle();
+  expect(document.activeElement).toBe(button(host, "К списку"));
+  button(host, "К списку")!.click();
+  await settle();
+  expect(document.activeElement).toBe(row);
 });
 
 it("переключение фильтра показывает закрытые темы", async () => {
@@ -178,14 +211,18 @@ it("удаление просит подтверждения: фокус на «
   await settle();
   (host.querySelectorAll(".topic")[0] as HTMLButtonElement).click();
   await settle();
-  button(host, "Удалить…")!.click();
+  const opener = button(host, "Удалить…")!;
+  opener.focus();
+  opener.click();
   flushSync();
   const dialog = document.querySelector("dialog")!;
   expect(dialog.textContent).toContain("Новый запрос может добавить её снова");
   expect(document.activeElement?.textContent).toBe("Отмена");
   dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
   flushSync();
+  await Promise.resolve();
   expect(document.querySelector("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
   expect(invoke.mock.calls.some(([method]) => method === "new_topics_delete")).toBe(false);
 
   button(host, "Удалить…")!.click();
@@ -363,8 +400,8 @@ it("показывает исходный rerank и причину неполн�
   await settle();
   await app.topics.select(1);
   await settle();
-  expect(host.textContent).toContain("Исходный поиск: оценка rerank · порог 0,18");
-  expect(host.textContent).toContain("Эта проверка: оценка cosine · порог 0,24");
+  expect(host.textContent).toContain("Исходный поиск: оценка модели · порог 0,18");
+  expect(host.textContent).toContain("Эта проверка: оценка по близости · порог 0,24");
   expect(host.textContent).toContain("Проверка неполная");
   expect(host.textContent).toContain("rerank-модель ещё загружается");
   expect(host.querySelectorAll(".source")).toHaveLength(0);

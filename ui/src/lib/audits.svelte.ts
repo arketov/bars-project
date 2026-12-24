@@ -134,7 +134,7 @@ export class AuditsStore {
       if (!this.open[audit.kind]) continue;
       const loaded = this.findings[audit.kind]?.runId ?? null;
       if (audit.result_run_id !== undefined && audit.result_run_id !== loaded && !this.findings[audit.kind]?.loading) {
-        void this.loadFindings(audit.kind, true);
+        void this.loadFindings(audit.kind, true, true);
       }
     }
   }
@@ -156,6 +156,12 @@ export class AuditsStore {
 
   async setShowIgnored(show: boolean): Promise<void> {
     this.showIgnored = show;
+    // Список свёрнутого вида прочитан со старым переключателем: при раскрытии он читается заново.
+    for (const kind of Object.keys(this.findings)) {
+      if (this.open[kind]) continue;
+      this.#findingSeq[kind] = (this.#findingSeq[kind] ?? 0) + 1;
+      delete this.findings[kind];
+    }
     await Promise.all(Object.keys(this.open).filter(k => this.open[k]).map(k => this.loadFindings(k as AuditKind, true)));
   }
 
@@ -167,8 +173,8 @@ export class AuditsStore {
     try {
       await call("audit_ignore", { project, kind, fingerprint: finding.fingerprint, ignored: !finding.ignored });
       if (version !== this.#version) return;
+      await this.#applyIgnore(kind, finding.fingerprint, !finding.ignored);
       await this.load(true);
-      await this.loadFindings(kind, true);
     } catch (error) {
       if (version === this.#version) this.#flash(message(error), true);
     } finally {
@@ -176,8 +182,28 @@ export class AuditsStore {
     }
   }
 
-  /** Страница находок. `reset` — с начала; иначе следующая по курсору. */
-  async loadFindings(kind: AuditKind, reset: boolean): Promise<void> {
+  /** Меняет одну находку на месте: догруженные страницы и место прокрутки не теряются. */
+  async #applyIgnore(kind: AuditKind, fingerprint: string, ignored: boolean): Promise<void> {
+    const hide = ignored && !this.showIgnored;
+    if (hide) this.#flash("Находка скрыта. Чтобы вернуть, включите «Игнорируемые» вверху");
+    const page = this.findings[kind];
+    if (!page) return;
+    const items = hide
+      ? page.items.filter((item) => item.fingerprint !== fingerprint)
+      : page.items.map((item) => (item.fingerprint === fingerprint ? { ...item, ignored } : item));
+    // Курсор воркера — смещение: без убранной находки следующая страница начинается раньше.
+    const removed = page.items.length - items.length;
+    const next = page.next === null ? null : page.next - removed;
+    this.findings = { ...this.findings, [kind]: { ...page, items, total: page.total - removed, next } };
+    // Идущий запрос мог прочитать список до игнора.
+    if (page.loading || (!items.length && next !== null)) await this.loadFindings(kind, true, true);
+  }
+
+  /**
+   * Страница находок. `reset` — с начала; иначе следующая по курсору. `keep` — тот же список перечитывается:
+   * прежние находки остаются на экране до ответа и после ошибки. Смена переключателя показывает другой список, там `keep` не ставится.
+   */
+  async loadFindings(kind: AuditKind, reset: boolean, keep = false): Promise<void> {
     const project = this.project;
     if (!project) return;
     const version = this.#version;
@@ -186,7 +212,8 @@ export class AuditsStore {
     if (!reset && current.loading) return;
     const seq = (this.#findingSeq[kind] ?? 0) + 1;
     this.#findingSeq[kind] = seq;
-    this.findings = { ...this.findings, [kind]: { ...(reset ? emptyFindings() : current), loading: true } };
+    const shown = reset && !keep ? emptyFindings() : current;
+    this.findings = { ...this.findings, [kind]: { ...shown, loading: true } };
     try {
       const group = this.group(kind);
       const page = await call<AuditFindingsPage>("audit_findings", {
@@ -200,7 +227,7 @@ export class AuditsStore {
       if (version !== this.#version || seq !== this.#findingSeq[kind]) return;
       // Переключатель мог смениться, пока шёл запрос: устаревшую страницу не берём.
       if (this.group(kind) !== group) return;
-      if (!reset && current.runId !== (page.run_id ?? null)) { await this.loadFindings(kind, true); return; }
+      if (!reset && current.runId !== (page.run_id ?? null)) { await this.loadFindings(kind, true, true); return; }
       const items = reset ? page.items : [...current.items, ...page.items];
       this.findings = {
         ...this.findings,
@@ -208,7 +235,7 @@ export class AuditsStore {
       };
     } catch (error) {
       if (version !== this.#version || seq !== this.#findingSeq[kind]) return;
-      this.findings = { ...this.findings, [kind]: { ...(reset ? emptyFindings() : current), loading: false, error: message(error) } };
+      this.findings = { ...this.findings, [kind]: { ...shown, loading: false, error: message(error) } };
     }
   }
 

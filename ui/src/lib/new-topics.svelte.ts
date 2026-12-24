@@ -277,6 +277,7 @@ export class NewTopicsStore {
     if (!project || id === sourceId || revision === null || sourceRevision === null) return false;
     const done = await this.#mutate(() => call("new_topics_merge", { project, id, revision, source_id: sourceId, source_revision: sourceRevision }));
     if (!done || version !== this.#version) return false;
+    this.#flash("Темы объединены");
     await this.#refreshAfterChange(id);
     return true;
   }

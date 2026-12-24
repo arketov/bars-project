@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { app } from "./app.svelte";
   import { destinations, entries, isDirectory, parentNodePath } from "./entries.svelte";
 
@@ -19,11 +19,15 @@
     move: () => `Переместить ${folder ? "папку" : "документ"} «${node?.label}»`,
     trash: () => `Удалить в корзину: ${node?.label}?`,
   } as const;
+  /** Путь от корня документации: имён «Index» в проекте много. */
+  const location = $derived(node ? node.path.replace(/^\.\//, "") + (folder ? "/" : "") : "");
+  const preview = $derived(entries.preview && entries.previewValue === value ? entries.preview : null);
   const submitLabel = { newDoc: "Создать", newDir: "Создать", rename: "Переименовать", move: "Переместить", trash: "Удалить в корзину" } as const;
   const warnsAboutLinks = $derived(!!request && (request.action === "rename" || request.action === "move") && request.docs > 0);
   const plan = $derived(entries.deletePlan);
   const deleting = $derived(request?.action === "trash");
   let cancelButton = $state<HTMLButtonElement>();
+  let submitButton = $state<HTMLButtonElement>();
   const unchanged = $derived(
     !!request && ((request.action === "rename" && (value.trim() === "" || value.trim() === request.name)) ||
       ((request.action === "newDoc" || request.action === "newDir") && value.trim() === "") ||
@@ -41,9 +45,18 @@
     });
   });
 
-  function submit(event: SubmitEvent) {
+  /** Запрос выключает кнопки, и фокус теряется: после ответа он ставится на следующий шаг. */
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!unchanged) void entries.submit(value);
+    if (unchanged) return;
+    const asked = entries.request;
+    await entries.submit(value);
+    if (!asked || entries.request !== asked) return;
+    await tick();
+    if (entries.error && field) {
+      field.focus();
+      if (field instanceof HTMLInputElement) field.select();
+    } else (entries.error || entries.report ? cancelButton : submitButton)?.focus();
   }
 </script>
 
@@ -51,13 +64,14 @@
   <dialog bind:this={dialog} aria-labelledby="entry-title" oncancel={(event) => { event.preventDefault(); entries.cancel(); }}>
     <form onsubmit={submit}>
       <h2 id="entry-title">{titles[request.action]()}</h2>
+      {#if request.action === "rename" || request.action === "move" || request.action === "trash"}<p class="hint location">{folder ? "Папка" : "Файл"}: {location}</p>{/if}
       {#if entries.report}
         <p>Перемещение выполнено. Не удалось обновить:</p>
         <ul>{#each entries.report as failure}<li><b>{failure.path}</b>: {failure.reason}</li>{/each}</ul>
       {:else if request.action === "newDoc" || request.action === "newDir" || request.action === "rename"}
         <label>
           {request.action === "newDir" ? "Имя папки" : request.action === "rename" && folder ? "Новое имя папки" : "Имя документа"}
-          <input bind:this={field} bind:value autocomplete="off" spellcheck="false" aria-invalid={entries.error ? "true" : undefined} disabled={entries.busy} />
+          <input bind:this={field} bind:value autocomplete="off" spellcheck="false" aria-invalid={entries.error ? "true" : undefined} readonly={entries.busy} />
         </label>
         {#if request.action === "newDoc"}<p class="hint">Расширение .md добавится само. В файле будут заголовок и <code>title</code> из имени.</p>{/if}
         {#if request.action === "newDir"}<p class="hint">В папке сразу появится <code>index.md</code>: клик по имени папки открывает его.</p>{/if}
@@ -91,18 +105,22 @@
         {/if}
         <p class="hint">{folder ? "Папка попадёт" : "Файл попадёт"} в корзину ОС, его можно восстановить оттуда.</p>
       {/if}
-      {#if !entries.report && warnsAboutLinks}
-        <p class="hint warn">Перед перемещением bars покажет план обновления ссылок.</p>
+      {#if !entries.report && warnsAboutLinks && !preview}
+        <p class="hint warn">Перед {request.action === "rename" ? "переименованием" : "перемещением"} bars покажет, какие ссылки изменятся.</p>
       {/if}
-      {#if !entries.report && entries.preview && entries.previewValue === value}
-        <p role="status">Документов с правками ссылок: {entries.preview.documents.length}.</p>
-        <ul>{#each entries.preview.documents as doc}<li>{doc.path}: {doc.edits}</li>{/each}</ul>
-        {#if entries.preview.warnings.length}<p class="warn">Ссылки, меняющие адресат из-за нового набора имён:</p><ul>{#each entries.preview.warnings as warning}<li>{warning.path}:{warning.line}</li>{/each}</ul>{/if}
+      {#if !entries.report && preview}
+        {#if preview.documents.length}
+          <p role="status">Документов с правками ссылок: {preview.documents.length}.</p>
+          <ul>{#each preview.documents as doc}<li>{doc.path} — ссылок: {doc.edits}</li>{/each}</ul>
+        {:else if !preview.warnings.length}
+          <p role="status">Ссылки править не нужно.</p>
+        {/if}
+        {#if preview.warnings.length}<p class="warn" role="status">Ссылки, меняющие адресат из-за нового набора имён:</p><ul>{#each preview.warnings as warning}<li>{warning.path}:{warning.line}</li>{/each}</ul>{/if}
       {/if}
       {#if entries.error}<p role="alert" class="error">{entries.error}</p>{/if}
       <footer>
         <button type="button" class="ghost" bind:this={cancelButton} disabled={entries.busy} onclick={() => entries.cancel()}>{entries.report ? "Закрыть" : "Отмена"}</button>
-        {#if !entries.report}<button type="submit" class="btn" class:danger={request.action === "trash"} disabled={entries.busy || unchanged || (deleting && entries.deleteState === "loading")}>{(request.action === "rename" || request.action === "move") && (!entries.preview || entries.previewValue !== value) ? "Проверить ссылки" : submitLabel[request.action]}</button>{/if}
+        {#if !entries.report}<button type="submit" bind:this={submitButton} class="btn" class:danger={request.action === "trash"} disabled={entries.busy || unchanged || (deleting && entries.deleteState === "loading")}>{(request.action === "rename" || request.action === "move") && !preview ? "Проверить ссылки" : submitLabel[request.action]}</button>{/if}
       </footer>
     </form>
   </dialog>
@@ -118,6 +136,7 @@
   p { line-height: 1.55; font-size: var(--fs-base); margin: 10px 0 0; }
   .hint { color: var(--muted); font-size: var(--fs-sm); }
   .hint.warn { color: var(--text); }
+  .location { margin: -6px 0 12px; overflow-wrap: anywhere; }
   .error { color: var(--bad); }
   ul { font-size: var(--fs-sm); padding-left: 20px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
   footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import LogsPage from "./LogsPage.svelte";
-import { workerLogs, type LogSnapshot } from "./api";
+import { copyText, openPath, workerLogs, type LogSnapshot } from "./api";
+import { app } from "./app.svelte";
 
-vi.mock("./api", () => ({ workerLogs: vi.fn() }));
+vi.mock("./api", () => ({ workerLogs: vi.fn(), copyText: vi.fn(), openPath: vi.fn() }));
+vi.mock("./app.svelte", () => ({ app: { flash: vi.fn() } }));
 const read = vi.mocked(workerLogs);
 const components: ReturnType<typeof mount>[] = [];
 const empty = (): LogSnapshot => ({ directory: "test/logs", entries: [], skipped: 0, total: 0, write_error: false });
@@ -40,6 +42,20 @@ describe("Логи", () => {
     host.querySelector("button")!.click(); await settle();
     expect(host.textContent).toContain("Нет доступа Показаны прежние записи");
     expect(host.querySelectorAll("li")).toHaveLength(1);
+  });
+
+  it("copies shown records and opens the log folder by visible buttons", async () => {
+    read.mockResolvedValueOnce(rows()).mockResolvedValueOnce(empty());
+    const host = show(); await settle();
+    const press = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name)!;
+    press("Скопировать записи").click(); await settle();
+    expect(copyText).toHaveBeenCalledWith("2026-10-18T12:00:00Z warn <script>Не исполнять</script>");
+    expect(app.flash).toHaveBeenCalledWith("Записи скопированы");
+    press("Открыть папку логов").click(); await settle();
+    expect(openPath).toHaveBeenCalledWith("test/logs");
+    press("Обновить").click(); await settle();
+    expect(press("Скопировать записи").disabled).toBe(true);
+    expect(press("Открыть папку логов").disabled).toBe(false);
   });
 
   it("ignores late response from a previous filter", async () => {

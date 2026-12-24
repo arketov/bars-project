@@ -7,7 +7,7 @@
   import AppearancePicker from "./AppearancePicker.svelte";
   import { canStyleFolder, keyOf } from "./appearance";
   import { findDocumentNode, findNode, relativeToDocs } from "./tree";
-  import { documentMenu, documentPlaces, editorMenu, groupMenu, headingMenu, linkMenu, menuTargetAt, nestedEditors, panelTabMenu, rowKinds, rowMenu, topicMenu, treeMenu, type DocumentPlace, type ModelItem, type RowKind, type TextCommand } from "./menu-model";
+  import { documentMenu, documentPlaces, editorMenu, groupMenu, headingMenu, linkMenu, menuTargetAt, nestedEditors, panelTabMenu, rowKinds, rowMenu, topicMenu, treeMenu, withDocsRoot, type DocumentPlace, type ModelItem, type RowKind, type TextCommand } from "./menu-model";
   import { executeTreeCommand, type TreeCommandTarget } from "./tree-commands";
   import { editorHostOf, executeDocumentCommand, type DocumentCommandTarget } from "./document-commands";
   import { executeLinkCommand, resolveLink, type LinkCommandTarget } from "./link-commands";
@@ -131,7 +131,7 @@
     if (path && app.projects.some(p => p.path === path)) {
       project = path;
       openedCurrent = app.current;
-      found.unshift(...projectItems(app.projects.find(p => p.path === path)?.discovered === true));
+      found.unshift(...withDocsRoot(projectItems(app.projects.find(p => p.path === path)?.discovered === true)));
     }
     const file = !folder && !project && !textField(event.target) && nearest?.hasAttribute('data-document-path') && documentAt(nearest);
     if (file && app.current) {
@@ -287,6 +287,9 @@
         if (action === "check") app.flash(`Проверка проекта в очереди · №${result.operation_id}`);
       } else if (projectPath && item.action === "renameProject") {
         app.requestRenameProject(projectPath);
+      } else if (projectPath && item.action === "docsRoot") {
+        const info = app.projects.find(p => p.path === projectPath);
+        if (info) await app.chooseDocsRoot(info);
       } else if (projectPath && item.action === "deleteProject") {
         app.requestDeleteProject(projectPath);
       } else if (projectPath && item.action === "checkProject") {

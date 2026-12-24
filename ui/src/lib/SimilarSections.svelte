@@ -35,18 +35,18 @@
 </script>
 
 <section class="similar" aria-label="Похожие разделы">
-  <p class="note">По проиндексированной версии. Соседи по смыслу, не доказанные дубли. Область соседей: {chosen.length ? chosen.map(moduleLabel).join(", ") : "весь проект"}.</p>
-  <details><summary>Модули соседей</summary>
+  <p class="note">Разделы, близкие по смыслу (это не обязательно повторы). Где искали: {chosen.length ? chosen.map(moduleLabel).join(", ") : "весь проект"}.</p>
+  <details><summary>Где искать похожие</summary>
     {#each modules as module}<label><input type="checkbox" value={module.name} bind:group={chosen} />{moduleLabel(module.name)}</label>{/each}
     {#if chosen.length}<button onclick={() => chosen = []}>Весь проект</button>{/if}
   </details>
   <div class="controls">
-    <label>Лимит <input aria-label="Лимит похожих разделов" type="number" min="1" step="1" placeholder="Из настроек" bind:value={limit} /></label>
-    <label>Близость от <input aria-label="Порог похожих разделов" type="number" min="0" max="1" step="0.01" bind:value={threshold} /></label>
+    <label>Сколько показать <input aria-label="Сколько показать похожих разделов" type="number" min="1" step="1" placeholder="Из настроек" bind:value={limit} /></label>
+    <label>Близость не ниже <input aria-label="Близость не ниже для похожих разделов" type="number" min="0" max="1" step="0.01" bind:value={threshold} /></label>
     {#if neighbor}<button onclick={() => neighbor = null}>К исходному отрывку</button>{/if}
   </div>
-  {#if !validLimit}<p role="alert">Лимит — целое число от 1 до 4294967295.</p>{/if}
-  {#if !validThreshold}<p role="alert">Порог — число от 0 до 1.</p>{/if}
+  {#if !validLimit}<p role="alert">«Сколько показать» — целое число от 1 до 4294967295.</p>{/if}
+  {#if !validThreshold}<p role="alert">«Близость не ниже» — число от 0 до 1.</p>{/if}
   {#if busy && validLimit}<p role="status">Поиск похожих разделов…</p>
   {:else if error}<p role="alert">{error}</p>
     {#if stale}<button onclick={onrefresh}>Обновить поиск</button>
@@ -55,17 +55,17 @@
     <div class="source" data-document-path={reply.source.path} data-document-line={reply.source.first_line} data-menu-kind="file" data-menu-place="card"><b>Исходный отрывок</b><button class="path" onclick={() => onopen(reply!.source)}>{reply.source.path}:{reply.source.first_line}–{reply.source.last_line} · {reply.source.heading_chain}</button>
       <details><summary>Текст исходного отрывка</summary><div class="text">{@html renderChunk(reply.source.text)}</div></details>
     </div>
-    <p class="note" role="status">Показано {visible.length} из {reply.results.length}; лимит {reply.limit}{reply.clamped ? " (ограничен настройками)" : ""}. Порог применяется к полученным соседям.</p>
+    <p class="note" role="status">Показано {visible.length} из {reply.results.length} (не больше {reply.limit}{reply.clamped ? ", ограничено настройками" : ""}).</p>
     {#if reply.indexing}<p role="status">Идёт индексация: результат может быть неполным. В очереди: {reply.pending}.</p>{/if}
     {#if !reply.results.length}<p>Других разделов в выбранной области нет.</p>
-    {:else if validThreshold && !visible.length}<p>Нет соседей выше выбранного порога. Уменьшите порог.</p>{/if}
+    {:else if validThreshold && !visible.length}<p>Нет разделов с такой близостью. Уменьшите число в «Близость не ниже».</p>{/if}
     {#each visible as hit}
       <article data-document-path={hit.path} data-document-line={hit.first_line} data-menu-kind="file" data-menu-place="card">
         <b>{hit.heading_chain || hit.title}</b>
         <small>{hit.path}:{hit.first_line}–{hit.last_line} · {moduleLabel(hit.module)} · оценка по близости {decimal(hit.score)}</small>
         <div class="text">{@html renderChunk(hit.text)}</div>
-        <button onclick={() => onopen(hit)}>Открыть документ</button>
-        {#if hit.chunk_id}<button onclick={() => neighbor = hit.chunk_id!}>Похожие</button>{/if}
+        <button onclick={() => onopen(hit)}>Открыть раздел</button>
+        {#if hit.chunk_id}<button onclick={() => neighbor = hit.chunk_id!}>Похожие разделы</button>{/if}
       </article>
     {/each}
   {/if}

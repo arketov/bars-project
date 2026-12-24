@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { app } from "./app.svelte";
   import { commandAdapter } from './command-adapters';
   import { copyText, openPath } from './api';
   import { workerLogs, type LogLevel, type LogSnapshot } from "./api";
@@ -25,6 +26,25 @@
     }
   }
 
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  async function copyEntries() {
+    try {
+      await copyText(data!.entries.map(e => `${e.time} ${e.level} ${e.message}`).join('\n'));
+      app.flash("Записи скопированы");
+    } catch (e) {
+      app.flash(`Не удалось скопировать записи: ${message(e)}`, true);
+    }
+  }
+
+  async function revealFolder() {
+    try {
+      await openPath(data!.directory);
+    } catch (e) {
+      app.flash(`Не удалось открыть папку логов: ${message(e)}`, true);
+    }
+  }
+
   function changeLevel(event: Event) {
     level = (event.currentTarget as HTMLSelectElement).value as LogLevel;
     data = null;
@@ -36,8 +56,8 @@
 
 <section aria-label="Логи воркера" use:commandAdapter={{
   'logs.refresh': { run: refresh, reason: () => loading ? 'Журнал загружается' : undefined },
-  'logs.copy': { run: async () => { await copyText(data!.entries.map(e => `${e.time} ${e.level} ${e.message}`).join('\n')); }, reason: () => data ? undefined : 'Журнал ещё не прочитан' },
-  'logs.reveal': { run: async () => { await openPath(data!.directory); }, reason: () => data ? undefined : 'Папка журнала ещё неизвестна' }
+  'logs.copy': { run: copyEntries, reason: () => !data ? 'Журнал ещё не прочитан' : data.entries.length ? undefined : 'Записей нет' },
+  'logs.reveal': { run: revealFolder, reason: () => data ? undefined : 'Папка журнала ещё неизвестна' }
 }}>
   <h1>Логи</h1>
   <p class="lead">События воркера. Последние 500 записей выбранного уровня, новые сверху.</p>
@@ -52,6 +72,8 @@
       </select>
     </label>
     <button class="ghost" onclick={() => void refresh()} disabled={loading}>Обновить</button>
+    <button class="ghost" onclick={() => void copyEntries()} disabled={!data?.entries.length}>Скопировать записи</button>
+    <button class="ghost" onclick={() => void revealFolder()} disabled={!data}>Открыть папку логов</button>
   </div>
   {#if loading}<p role="status">Чтение журнала…</p>{/if}
   {#if error}<p role="alert" class="bad">{error}{data ? " Показаны прежние записи." : ""}</p>{/if}

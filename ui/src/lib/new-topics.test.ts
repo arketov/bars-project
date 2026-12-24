@@ -116,8 +116,8 @@ it("различает исходный rerank и cosine, показывает �
   expect(first.rerankError).toBe("ошибка модели");
   expect(second.rerankError).toBeNull();
   expect(variantCheckParams(current, 3).params).toBe("{}");
-  expect(appliedParams({ ...current, params: original })).toBe("оценка rerank · порог 0,18");
+  expect(appliedParams({ ...current, params: original })).toBe("оценка модели · порог 0,18");
   expect(variantCheckParams(check([], { params: original }), 1).params).toBe(original);
   expect(scoreKindChanged("не json", first.params)).toBe(false);
-  expect(outcomeLabel(result({ outcome: "incomplete", reason: "rerank_unavailable" }))).toContain("rerank недоступен");
+  expect(outcomeLabel(result({ outcome: "incomplete", reason: "rerank_unavailable" }))).toContain("оценка моделью недоступна");
 });

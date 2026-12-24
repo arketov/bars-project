@@ -273,12 +273,12 @@ export function searchScope(tree: TreeNode[], sel: ReadonlySet<string>): SearchS
   return scope;
 }
 
-/** Фильтр по показанному имени и по пути; совпавшая папка показывается целиком. */
+/** Фильтр по показанному имени, пути и названию документа; совпавшая папка показывается целиком. */
 export function filterTree(tree: TreeNode[], text: string): TreeNode[] {
   const needle = text.trim().toLowerCase();
   if (!needle) return tree;
   const matches = (node: TreeNode) =>
-    node.label.toLowerCase().includes(needle) || node.path.toLowerCase().includes(needle);
+    node.label.toLowerCase().includes(needle) || node.path.toLowerCase().includes(needle) || (node.title ?? "").toLowerCase().includes(needle);
   const walk = (node: TreeNode): TreeNode | null => {
     if (node.kind === "file") return matches(node) ? node : null;
     if (matches(node)) return node;

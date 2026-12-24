@@ -5,7 +5,7 @@ import { keybindings } from './keybindings.svelte';
 import type { Overrides } from './keybindings';
 let component: ReturnType<typeof mount>;
 beforeEach(()=>{
-  keybindings.snapshot={profile:{version:1,revision:0,platforms:{}},error:null,recovery:null};keybindings.active={};keybindings.available=true;keybindings.error='';
+  keybindings.snapshot={profile:{version:1,revision:0,platforms:{}},error:null,recovery:null};keybindings.active={};keybindings.available=true;keybindings.error='';keybindings.draft=null;
   HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
 });
 afterEach(async()=>{await unmount(component);document.body.innerHTML='';vi.restoreAllMocks();});
@@ -35,4 +35,16 @@ it('сохранение включает неизвестный ID; новая 
   expect(save.mock.calls[0][0]).toEqual({'future.unknown':null,'search.open':null});
   keybindings.accept({profile:{version:1,revision:2,platforms:{windows:{}}},error:null,recovery:null});flushSync();
   expect(document.body.textContent).toContain('Карта изменена другим окном');expect(row('Глобальный поиск').textContent).toContain('Не назначено');
+});
+it('несохранённый черновик переживает уход с вкладки; отмена его забывает', async()=>{
+  component=mount(KeybindingsPage,{target:document.body});flushSync();
+  button(row('Глобальный поиск'),'Убрать').click();flushSync();
+  await unmount(component);document.body.innerHTML='';
+  component=mount(KeybindingsPage,{target:document.body});flushSync();
+  expect(row('Глобальный поиск').textContent).toContain('Не назначено');
+  expect(document.body.textContent).toContain('Изменения не сохранены');
+  expect(row('Настройки').textContent).toContain('везде');
+  button(document,'Отменить / загрузить актуальные').click();flushSync();
+  expect(keybindings.draft).toBeNull();
+  expect(document.body.textContent).not.toContain('Изменения не сохранены');
 });

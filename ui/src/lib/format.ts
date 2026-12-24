@@ -48,6 +48,19 @@ export function plural(count: number, forms: [string, string, string]): string {
 
 export const documents = (n: number) => `${n} ${plural(n, ["документ", "документа", "документов"])}`;
 
+/** Имя модели по отпечатку «источник:модель» из `status`: `builtin:BAAI/bge-m3` → `BAAI/bge-m3`. */
+export const modelName = (fingerprint: string | null | undefined) => fingerprint?.split(":").slice(1).join(":") ?? "—";
+
+/** Источник модели из того же отпечатка словами. */
+export function sourceName(fingerprint: string | null | undefined): string {
+  switch (fingerprint?.split(":")[0]) {
+    case "builtin": return "встроенная";
+    case "remote": return "удалённый провайдер";
+    case "local-openai": return "локальный адрес";
+    default: return "—";
+  }
+}
+
 /** «3 мин», «1 ч 20 мин», «меньше минуты». */
 export function duration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";

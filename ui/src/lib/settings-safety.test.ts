@@ -165,3 +165,49 @@ it("возврат прежней модели использует ревизи
   expect(settings.draft!.search.results).toBe(9); expect(settings.saved!.search.results).toBe(5);
   expect(settings.saving).toBe(false); vi.mocked(app.recheck).mockRestore();
 });
+
+it("клавиша на «Скачать» модель не выбирает; на самой карточке — выбирает", async () => {
+  app.settingsTab = "models";
+  const info = await mockCall("models_info", {}) as { embed: { id: string; downloaded: boolean; downloading: boolean }[] };
+  const other = info.embed.find(model => model.id !== disk.settings.embed.model)!;
+  other.downloaded = other.downloading = false;
+  vi.mocked(call).mockImplementation(async (method, params) => {
+    if (method === "settings_get") return clone(disk) as never;
+    if (method === "models_info") return info as never;
+    return await mockCall(method, params ?? {}) as never;
+  });
+  await render();
+  const card = [...document.querySelectorAll<HTMLElement>('.model[role="radio"]')].find(node => node.querySelector("b")!.textContent === other.id)!;
+  card.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); flushSync();
+  expect(settings.draft!.embed.model).toBe(disk.settings.embed.model);
+  card.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); flushSync();
+  expect(settings.draft!.embed.model).toBe(other.id);
+});
+
+it("ошибка на другой вкладке: полоса называет её и ведёт к полю", async () => {
+  await render(); settings.draft!.search.results_reranked = 0;
+  app.settingsTab = "indexing"; await settle();
+  button("Ошибка на вкладке «Поиск» — показать").click(); await settle();
+  expect(app.settingsTab).toBe("search");
+  expect(document.activeElement!.parentElement!.querySelector(".err")).not.toBeNull();
+});
+
+it("ошибка в пределах для агента: фокус на поле с неверным значением", async () => {
+  await render(); settings.draft!.search.max_rerank_candidates = 0;
+  app.settingsTab = "indexing"; await settle();
+  button("Ошибка на вкладке «Поиск» — показать").click(); await settle();
+  expect(document.activeElement!.getAttribute("aria-label")).toBe("max_rerank_candidates");
+});
+
+it("ключ провайдера: отправка формы пишет его в хранилище и сообщает об этом", async () => {
+  app.settingsTab = "models";
+  disk.settings.embed.source = "remote";
+  await render();
+  [...document.querySelectorAll("button")].find(node => /^(Задать|Заменить) ключ…$/.test(node.textContent!.trim()))!.click(); flushSync();
+  const input = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+  input.value = "test-value"; input.dispatchEvent(new Event("input", { bubbles: true })); flushSync();
+  vi.mocked(call).mockResolvedValueOnce({} as never);
+  input.form!.requestSubmit(); await settle();
+  expect(call).toHaveBeenCalledWith("secret_set", expect.objectContaining({ value: "test-value" }));
+  expect(app.toast).toEqual({ text: "Ключ сохранён в хранилище ОС", bad: false });
+});

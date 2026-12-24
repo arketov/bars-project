@@ -1,5 +1,11 @@
 import { label as uiLabel, labels } from "./labels";
 import type { MenuAction, MenuItem } from './contextmenu';
+
+/** «Папка документации…» идёт после «Переименовать…»; где того пункта нет (найденный подпроект), нет и этого. */
+export function withDocsRoot(items: MenuItem[]): MenuItem[] {
+  return items.flatMap(entry => entry.action === 'renameProject'
+    ? [entry, { action: 'docsRoot', label: 'Папка документации…' }] : [entry]);
+}
 import { cannotMoveTab, noOtherTabs, noRightTabs } from './workspace-tabs';
 
 export const menuGroups = ['edit', 'tab', 'open', 'create', 'modify', 'path', 'style', 'index', 'delete'] as const;

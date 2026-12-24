@@ -38,7 +38,7 @@
   dialog { width:min(1000px,calc(100vw - 32px)); height:min(720px,calc(100vh - 32px)); max-width:none; max-height:none; margin:auto; padding:0; border:1px solid var(--line-2); border-radius:var(--r-lg); background:var(--bg); color:var(--text); box-shadow:var(--shadow); overflow:hidden; }
   dialog::backdrop { background:#0005; }
   .modal-controls { display:flex; align-items:center; gap:12px; height:28px; padding:0 10px; border-bottom:1px solid var(--line); background:var(--panel-2); font-size:var(--fs-sm); }
-  .close-search { margin-left:auto; display:flex; padding:2px; background:transparent; color:var(--muted); border:0; }
+  .close-search { margin-left:auto; display:flex; align-items:center; justify-content:center; width:24px; height:24px; flex:none; padding:0; background:transparent; color:var(--muted); border:0; }
   .modal-body { height:calc(100% - 28px); display:flex; min-height:0; }
   .tree-host { width:240px; min-height:0; flex:none; background:var(--panel); border-right:1px solid var(--line); display:flex; }
   .search-host { min-width:0; min-height:0; flex:1; display:flex; }

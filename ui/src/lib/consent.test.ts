@@ -17,6 +17,7 @@ describe("consent", () => {
     expect(all).toMatchObject({ projects: 2, documents: 20, chunks: 400, seconds: 200 });
     expect(totals(rows, new Set(["a"])).seconds).toBe(50);
     expect(totalsText(totals(rows, new Set()))).toBe("Ничего не выбрано");
+    expect(totalsText(all)).toContain("400 разделов");
   });
 
   it("без оценки время не выдумывается", () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { app } from "./app.svelte";
   import Banner from "./Banner.svelte";
   import Icon from "./Icon.svelte";
@@ -46,6 +46,18 @@
     void app.openDocument({ path: subject.path, title: subject.heading.split("/").pop() || name, first_line: subject.first_line, last_line: subject.last_line });
   }
 
+  /** Кнопка исчезает вместе с находкой: фокус переходит на находку, вставшую на её место, а из пустого списка — на «Скрыть находки». */
+  async function ignore(kind: AuditKind, finding: AuditFinding, index: number, event: MouseEvent) {
+    const pressed = event.currentTarget as HTMLElement;
+    const card = pressed.closest("article");
+    await store.ignore(kind, finding);
+    await tick();
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== pressed) return;
+    const buttons = card?.querySelectorAll<HTMLElement>("[data-ignore]");
+    (buttons?.[Math.min(index, buttons.length - 1)] ?? card?.querySelector<HTMLElement>("[data-toggle-findings]"))?.focus();
+  }
+
   const scheduleOf = (event: Event): ScheduleMode => (event.currentTarget as HTMLSelectElement).value as ScheduleMode;
   const standingLabel = (finding: AuditFinding) => (finding.standing === "new" ? "новая" : finding.standing === "gone" ? "исчезла" : "");
 </script>
@@ -68,7 +80,9 @@
     {:else if list}
       <label class="overlap small"><input type="checkbox" checked={store.showIgnored} onchange={(event) => store.setShowIgnored(event.currentTarget.checked)} />Игнорируемые</label>
       {#if list.reindex_required}
-        <Banner kind="warn" title="Индекс требует переиндексации" text="Повторы не запустить, пока индекс не обновлён; показан прежний результат." />
+        <Banner kind="warn" title="Индекс требует переиндексации" text="«Дубли» и «Противоречия» не запустить, пока индекс не обновлён.">
+          <button class="ghost sm" onclick={() => (app.consentOpen = true)}>Переиндексировать…</button>
+        </Banner>
       {:else if list.indexing}
         <Banner kind="warn" title="Идёт индексация" text="Результат «Дублей» может быть неполным: такой запуск не заменяет прежний полный." />
       {/if}
@@ -108,9 +122,9 @@
                 {#if isBusy(audit)}
                   <button class="ghost sm" onclick={() => store.cancel(kind)}>Остановить</button>
                 {:else}
-                  <button class="btn sm" disabled={store.busy} onclick={() => store.run(kind)}>Запустить</button>
+                  <button class="btn sm" disabled={store.busy || (kind !== "broken_links" && list.reindex_required)} onclick={() => store.run(kind)}>Запустить</button>
                 {/if}
-                <button class="ghost sm" aria-expanded={!!store.open[kind]} disabled={audit.result_run_id === undefined} onclick={() => store.toggle(kind)}>
+                <button class="ghost sm" data-toggle-findings aria-expanded={!!store.open[kind]} disabled={audit.result_run_id === undefined} onclick={() => store.toggle(kind)}>
                   {store.open[kind] ? "Скрыть находки" : "Показать находки"}
                 </button>
               </div>
@@ -129,11 +143,12 @@
               <div class="findings" aria-label="Находки: {KIND_LABEL[kind]}">
                 {#if page?.error}
                   <p class="note bad small" role="alert">{page.error}</p>
-                  <button class="ghost sm" onclick={() => store.loadFindings(kind, true)}>Повторить</button>
-                {:else if page?.loading && !page.items.length}
+                  <button class="ghost sm" onclick={() => store.loadFindings(kind, true, true)}>Повторить</button>
+                {/if}
+                {#if page?.loading && !page.items.length}
                   <div class="skeleton" role="status" aria-label="Загрузка находок"></div>
                 {:else if page && page.items.length === 0}
-                  <p class="muted small">{emptyResultLabel(audit) || "Находок нет."}</p>
+                  {#if !page.error}<p class="muted small">{emptyResultLabel(audit) || "Находок нет."}</p>{/if}
                 {:else if page}
                   {#each page.items as finding, index (index)}
                     <div class="finding" class:gone={finding.standing === "gone"} data-standing={finding.standing}>
@@ -142,6 +157,7 @@
                         {#if finding.score !== undefined && kind === "duplicates"}<span class="score">{decimal(finding.score)}</span>{/if}
                         <span>{finding.reason}</span>
                         {#if standingLabel(finding)}<span class="stand {finding.standing}">{standingLabel(finding)}</span>{/if}
+                        {#if finding.ignored}<span class="stand">игнорируется</span>{/if}
                       </p>
                       {#each finding.subjects as subject, i (i)}
                         <button class="subject" data-document-path={subject.path} data-document-line={subject.first_line} data-menu-kind="file" data-menu-place="card" onclick={() => openSubject(subject)} title="Открыть документ на строке">
@@ -151,7 +167,7 @@
                         </button>
                       {/each}
                       {#if finding.detail}<p class="detail small">{finding.detail}</p>{/if}
-                      <button class="ghost sm" disabled={store.busy} onclick={() => store.ignore(kind, finding)}>{finding.ignored ? "Вернуть" : "Игнорировать"}</button>
+                      <button class="ghost sm" data-ignore disabled={store.busy} onclick={(event) => ignore(kind, finding, index, event)}>{finding.ignored ? "Вернуть" : "Игнорировать"}</button>
                     </div>
                   {/each}
                   {#if page.next !== null}
@@ -169,7 +185,10 @@
       <article class="kind" aria-label="Новые темы">
         <header>
           <div class="title"><h2>Новые темы</h2></div>
-          <p class="muted small">Вопросы, для которых не нашлись материалы: своя страница, сбор идёт сам.</p>
+          <p class="muted small">
+            Вопросы, для которых не нашлись материалы.
+            {#if app.topics.list?.enabled === false}Сбор сейчас выключен.{:else if app.topics.list}Собираются сами из поиска окна и MCP.{/if}
+          </p>
           <div class="controls">
             <button class="ghost sm" onclick={() => app.openTopics()}>
               Открыть{app.topics.count === null ? "" : ` · активных ${app.topics.count}`}
@@ -186,7 +205,7 @@
   .vhead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px 22px; border-bottom: 1px solid var(--line); }
   .vt { flex: 1; min-width: 0; }
   .vt b { display: block; font-size: var(--fs-lg); }
-  .vt small { display: block; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vt small { display: block; color: var(--muted); font-size: var(--fs-sm); }
   .iconbtn { border: 1px solid transparent; background: none; color: var(--muted); padding: 5px; border-radius: var(--r-md); display: grid; place-items: center; }
   .iconbtn:hover { background: var(--panel-2); border-color: var(--line); color: var(--text); }
   .body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 48px; display: flex; flex-direction: column; gap: 14px; max-width: 880px; }
@@ -212,6 +231,7 @@
   .findings { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
   .finding { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 9px 11px; }
   .finding.gone { opacity: .55; }
+  .finding > [data-ignore] { margin-top: 8px; }
   .reason { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; margin: 0 0 4px; font-size: var(--fs-base); }
   .tagname { font-weight: 600; }
   .score { color: var(--muted); font-variant-numeric: tabular-nums; }

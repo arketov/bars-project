@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { app } from "./app.svelte";
   import { copyText } from "./api";
   import Icon from "./Icon.svelte";
@@ -63,6 +63,21 @@
   let localTab = $state("models");
   $effect(() => { const requested = app.settingsTab; if (requested !== "logs" && requested !== "mcp-statistics") localTab = requested; });
   const tab = $derived(embedded ? localTab : app.settingsTab);
+  function openTab(id: (typeof TABS)[number][0]) { if (embedded) localTab = id; else app.settingsTab = id; }
+
+  // Полоса сохранения называет раздел с ошибкой: ключ ошибки начинается с имени секции settings.toml.
+  const ERROR_TABS: Record<string, (typeof TABS)[number][0]> = { embed: "models", rerank: "models", search: "search", chunking: "chunks", indexing: "indexing" };
+  const errorTab = $derived(TABS.find(([id]) => id === ERROR_TABS[Object.keys(errors)[0]?.split(".")[0]]));
+  let page = $state<HTMLElement>();
+  async function showError() {
+    if (!errorTab) return;
+    openTab(errorTab[0]);
+    await tick();
+    const error = page?.querySelector("fieldset small.err");
+    // У «Пределов для агента» ошибки стоят отдельным блоком без полей: поле ищется во всей строке по aria-invalid.
+    const field = error?.parentElement?.querySelector<HTMLElement>("input, select") ?? error?.closest(".field")?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    field?.focus();
+  }
 
   function selectEmbedModel(id: string) {
     if (!draft) return;
@@ -114,6 +129,8 @@
     return parts.join(" · ");
   }
 
+  const downloadingText = (model: ModelInfo) => model.download_percent == null ? "скачивается…" : `скачивается… ${model.download_percent} %`;
+
   const savedModel = $derived(settings.saved?.embed.model);
 
   async function copy(text: string, what: string) {
@@ -140,7 +157,7 @@
     <button class="back" onclick={() => app.openSearch()}><Icon name="back" size={15} />К поиску</button>
     <div class="nav">
       {#each TABS.filter(([id]) => !embedded || (id !== "logs" && id !== "mcp-statistics")) as [id, title] (id)}
-        <button class:on={tab === id} onclick={() => { if (embedded) localTab = id; else app.settingsTab = id; }}>
+        <button class:on={tab === id} onclick={() => openTab(id)}>
           {title}
           {#if id === "clients" && settings.clientsNeedAction > 0}<span class="badge warn">{settings.clientsNeedAction}</span>{/if}
         </button>
@@ -150,7 +167,7 @@
   </aside>
 
   <main>
-    <div class="page" class:analysis={tab === "mcp-statistics"}>
+    <div class="page" class:analysis={tab === "mcp-statistics"} bind:this={page}>
       {#if settings.loadError}
         <div class="banner bad"><span class="ic"><Icon name="error" size={18} width={2} /></span><div class="bt"><b>Настройки не прочитаны</b><span>{settings.loadError}</span></div></div>
       {/if}
@@ -205,7 +222,12 @@
                   aria-checked={draft.embed.model === model.id}
                   tabindex="0"
                   onclick={() => selectEmbedModel(model.id)}
-                  onkeydown={(event) => (event.key === "Enter" || event.key === " ") && selectEmbedModel(model.id)}
+                  onkeydown={(event) => {
+                    // Клавиша на кнопке «Скачать» внутри карточки модель не выбирает.
+                    if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+                    event.preventDefault();
+                    selectEmbedModel(model.id);
+                  }}
                 >
                   <span class="radio"></span>
                   <span class="mn">
@@ -216,7 +238,7 @@
                   {#if model.downloaded}
                     <span class="badge ok">скачана</span>
                   {:else if model.downloading}
-                    <span class="badge acc">скачивается…</span>
+                    <span class="badge acc">{downloadingText(model)}</span>
                   {:else}
                     <button class="ghost" onclick={(event) => { event.stopPropagation(); void settings.download(model.id); }}>Скачать</button>
                   {/if}
@@ -252,7 +274,7 @@
                   <span class="radio"></span>
                   <span class="mn"><b>{model.id}</b><small>{modelNote(model)} · по умолчанию</small></span>
                   {#if model.downloaded}<span class="badge ok">скачана</span>
-                  {:else if model.downloading}<span class="badge acc">скачивается…</span>
+                  {:else if model.downloading}<span class="badge acc">{downloadingText(model)}</span>
                   {:else}<button class="ghost" onclick={() => settings.download(model.id)}>Скачать</button>{/if}
                 </div>
               {/each}
@@ -299,10 +321,11 @@
             <div class="field">
               <div class="lbl"><b>Пределы для агента</b><small>Больше агент запросить не может <code>max_results · max_candidates · max_rerank_candidates</code></small></div>
               <div class="pair">
-                <input class="inp" type="number" min="1" aria-label="max_results" bind:value={draft.search.max_results} /> ·
-                <input class="inp" type="number" min="1" aria-label="max_candidates" bind:value={draft.search.max_candidates} /> ·
-                <input class="inp" type="number" min="1" aria-label="max_rerank_candidates" bind:value={draft.search.max_rerank_candidates} />
+                <input class="inp" type="number" min="1" aria-label="max_results" aria-invalid={!!errors["search.max_results"]} bind:value={draft.search.max_results} /> ·
+                <input class="inp" type="number" min="1" aria-label="max_candidates" aria-invalid={!!errors["search.max_candidates"]} bind:value={draft.search.max_candidates} /> ·
+                <input class="inp" type="number" min="1" aria-label="max_rerank_candidates" aria-invalid={!!errors["search.max_rerank_candidates"]} bind:value={draft.search.max_rerank_candidates} />
               </div>
+              <div>{#each ["search.max_results", "search.max_candidates", "search.max_rerank_candidates"] as key (key)}{#if errors[key]}<small class="err">{errors[key]}</small>{/if}{/each}</div>
             </div>
           </div>
         </div>
@@ -443,7 +466,7 @@
 {#if tab !== "look" && tab !== "system" && tab !== "logs"}
   {#if tab !== "keybindings"}<div class="savebar" class:embedded>
     <span class="grow">
-      {#if hasErrors}Есть ошибки в значениях — исправьте их, чтобы сохранить{:else if settings.dirty}Изменения не сохранены{:else}Настройки сохранены в <span class="mono">{settings.file}</span>{/if}
+      {#if errorTab}<button class="errlink" onclick={showError}>Ошибка на вкладке «{errorTab[1]}» — показать</button>{:else if hasErrors}Есть ошибки в значениях — исправьте их, чтобы сохранить{:else if settings.dirty}Изменения не сохранены{:else}Настройки сохранены в <span class="mono">{settings.file}</span>{/if}
     </span>
     <button class="ghost" disabled={!settings.dirty || settings.saving || settings.loading} onclick={() => settings.reset()}>Отменить</button>
     <button class="btn" disabled={!settings.dirty || hasErrors || settings.saving || settings.loading || !!settings.loadError} onclick={() => settings.save()}>{settings.saving ? "Сохраняю…" : "Сохранить"}</button>
@@ -462,8 +485,17 @@
 
 <script lang="ts" module>
   function leaveModal(node: HTMLDialogElement) {
+    const back = document.activeElement;
     node.removeAttribute("open"); node.showModal();
     node.querySelector<HTMLButtonElement>("button:last-child")?.focus();
+    return {
+      destroy() {
+        // Диалог убирается из DOM без close(): после «Остаться» фокус возвращается туда, где был.
+        queueMicrotask(() => {
+          if (document.activeElement === document.body && back instanceof HTMLElement && back.isConnected) back.focus();
+        });
+      },
+    };
   }
 </script>
 
@@ -501,6 +533,7 @@
   .ghead h2 { font-size: var(--fs-lg); margin: 0; flex: 1; }
   .ghead p { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-base); font-weight: 400; }
   .grow { flex: 1; }
+  .errlink { border: 0; background: none; padding: 0; font: inherit; color: var(--bad); text-decoration: underline; text-align: left; cursor: pointer; }
   .gbody { padding: 14px 18px; }
   .check { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
   .check input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); }

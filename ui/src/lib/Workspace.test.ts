@@ -12,12 +12,45 @@ import { mockCall } from "./mock";
 import { settings } from "./settings.svelte";
 import { BarsError, type SettingsOutput } from "./types";
 import { keybindings } from './keybindings.svelte';
+import { treeState } from './tree-state.svelte';
 vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), call: vi.fn() }));
 let component: ReturnType<typeof mount> | undefined;
 const project = { path: "C:/А", name: "А", docs_root: "docs", state: "ready" as const, modules: [{ name: "manual", documents: 1 }] };
 const hit = (path: string) => ({ path, title: path, first_line: 3, last_line: 4 });
 const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); flushSync(); };
 
+it("дерево подсвечивает документ активной вкладки, вкладка показывает путь, закрытие снимает подсветку", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  app.viewer = { hit: hit("docs/a.md"), title: "А", text: "# А", missing: false }; flushSync(); await settle();
+  app.viewer = { hit: hit("docs/b.md"), title: "Б", text: "# Б", missing: false }; flushSync(); await settle();
+  const tab = (path: string) => document.querySelector<HTMLElement>(`[data-workspace-panel="document:${path}"]`)!;
+  expect(treeState.shown?.path).toBe("docs/b.md");
+  expect(tab("docs/a.md").title).toBe("docs/a.md");
+  app.viewer = { hit: { ...hit("docs/b.md"), wt: "ветка" }, title: "Б", text: "# Б", missing: false }; flushSync(); await settle();
+  expect(treeState.shown).toMatchObject({ wt: "ветка", path: "docs/b.md" });
+  expect(app.activeDocument).toBeNull();
+  const shown = document.querySelector<HTMLElement>(`[data-workspace-panel="document:docs/b.md:wt:ветка"]`)!;
+  shown.closest('[role="tab"]')!.querySelector<HTMLElement>('.dv-default-tab-action')!.click(); flushSync(); await settle();
+  expect(treeState.shown?.wt ?? null).toBeNull();
+});
+it("меню «Панели» закрывается щелчком мимо него и по Escape с возвратом фокуса на кнопку", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === "Панели ▾")!;
+  button.click(); flushSync();
+  document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); flushSync();
+  expect(document.querySelector('.menu')).toBeNull();
+  button.click(); flushSync();
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); flushSync();
+  expect(document.querySelector('.menu')).toBeNull();
+  expect(document.activeElement).toBe(button);
+});
+it("пустой выбор выключает «снять галочки», Escape очищает фильтр", async () => {
+  app.selected = new Set(); app.filter = "руководство";
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Сбросить область поиска"]')!.disabled).toBe(true);
+  document.querySelector('[aria-label="Фильтр документов"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); flushSync();
+  expect(app.filter).toBe("");
+});
 it("после перемещения открытая вкладка получает новый путь и повторно не дублируется", async () => {
   component = mount(Workspace,{target:document.body}); flushSync(); await settle();
   app.viewer = {hit:hit("docs/a.md"),title:"А",text:"# А",missing:false}; flushSync(); await settle();
@@ -68,6 +101,19 @@ it('список команд сохраняет цель вкладки и до
   expect(document.querySelector('[data-panel-kind="settings"]')).toBeNull();
   keybindings.active={'commands.open':null};
   document.querySelector<HTMLButtonElement>('[aria-label="Список действий"]')!.click();flushSync();expect(modal.open).toBe(true);
+});
+
+it('список команд: слова в любом порядке, доступные команды раньше недоступных', async()=>{
+  component=mount(Workspace,{target:document.body});flushSync();await settle();
+  document.querySelector<HTMLButtonElement>('[aria-label="Список действий"]')!.click();flushSync();
+  const modal=document.querySelector<HTMLDialogElement>('dialog[aria-label="Список действий"]')!;
+  const rows=()=>[...modal.querySelectorAll('[role="option"]')];
+  const off=rows().map(row=>row.getAttribute('aria-disabled')==='true');
+  expect(off).toContain(true);
+  expect(off.indexOf(true)).toBeGreaterThan(off.lastIndexOf(false));
+  const query=modal.querySelector<HTMLInputElement>('input')!;
+  query.value='клавиш сочетания';query.dispatchEvent(new Event('input',{bubbles:true}));flushSync();
+  expect(rows()[0].textContent).toContain('Сочетания клавиш');
 });
 
 it('команда настроек клавиатуры не сбрасывается обычным открытием панели', async()=>{
@@ -309,6 +355,18 @@ it("настройки — отдельный экран, а не вкладка
   app.openSearch(); flushSync(); await settle();
   await openFromMenu("Логи");
   expect(document.querySelector('.workspace')?.getAttribute('data-active-panel')).toBe("logs");
+});
+it("закрытые настройки оставляют прежнюю вкладку, «К поиску» переходит на поиск", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync();
+  app.openTopics(); flushSync(); await settle();
+  const active = () => document.querySelector('.workspace')?.getAttribute('data-active-panel');
+  app.openSettings(); flushSync(); await settle();
+  app.closeSettings(); flushSync(); await settle();
+  expect(app.view).toBe("main");
+  expect(active()).toBe("topics");
+  app.openSettings(); flushSync(); await settle();
+  app.openSearch(); flushSync(); await settle();
+  expect(active()).toBe("search");
 });
 it("стрелки и End переключают вкладки без сброса запроса и области", async () => {
   component = mount(Workspace, { target: document.body }); flushSync();

@@ -109,3 +109,21 @@ it("пункт «Проекты» трея открывает список пр�
   expect(document.querySelectorAll(".projmenu .pitem")).toHaveLength(2);
   expect(app.current).toBe(first.path);
 });
+
+it("«Папка документации…» идёт после «Переименовать…» и относится к нажатому проекту", async () => {
+  const choose = vi.spyOn(app, "chooseDocsRoot").mockResolvedValue(undefined);
+  document.querySelector<HTMLButtonElement>(".proj")!.click(); flushSync();
+  await open(document.querySelectorAll(".pitem b")[1]);
+  expect(item("Переименовать…").nextElementSibling).toBe(item("Папка документации…"));
+  item("Папка документации…").click(); await settle();
+  expect(choose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: second.path }));
+  expect(app.current).toBe(first.path);
+  choose.mockRestore();
+});
+
+it("у найденного подпроекта нет ни «Переименовать…», ни «Папка документации…»", async () => {
+  app.projects = [{ ...first, discovered: true }]; flushSync();
+  await open(document.querySelector(".proj b")!);
+  expect(item("Переименовать…")).toBeUndefined();
+  expect(item("Папка документации…")).toBeUndefined();
+});

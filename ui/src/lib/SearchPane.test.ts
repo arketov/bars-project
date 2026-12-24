@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import SearchPane from "./SearchPane.svelte";
 import { app } from "./app.svelte";
-import type { SearchHit, SearchOutput } from "./types";
+import { buildTree } from "./tree";
+import { BarsError, type SearchHit, type SearchOutput } from "./types";
 
 let component: ReturnType<typeof mount>;
 const button = (name: string) => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === name)!;
@@ -20,6 +21,7 @@ beforeEach(() => {
   app.current = "C:/p"; app.tree = []; app.selected = new Set(); app.query = "возврат";
   app.results = null; app.searchedQuery = ""; app.searching = false; app.searchError = null; app.searchUnsaved = [];
   app.waitingModel = false; app.searchSeconds = 0; app.searchCancelled = false; app.count = null; app.showScores = false;
+  app.displayed = null; app.markedRequest = null; app.status = null;
   component = mount(SearchPane, { target: document.body }); flushSync();
 });
 afterEach(async () => { await unmount(component); document.body.replaceChildren(); vi.restoreAllMocks(); });
@@ -90,6 +92,28 @@ it("идёт поиск: секунды со второй и «Отменить�
   button("Отменить").click(); flushSync();
   expect(app.searching).toBe(false);
   expect(document.body.textContent).toContain("Поиск отменён");
+  expect(document.activeElement).toBe(document.querySelector("textarea"));
+  const search = vi.spyOn(app, "search").mockResolvedValue(undefined);
+  button("Повторить").click(); expect(search).toHaveBeenCalledTimes(1);
+});
+
+it("Escape при открытой таблице операторов закрывает только её и возвращает фокус на «?»", () => {
+  const help = document.querySelector<HTMLButtonElement>('[aria-label="Как уточнить запрос"]')!;
+  const outer = vi.fn();
+  document.body.addEventListener("keydown", outer);
+  help.click(); flushSync();
+  const inside = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.querySelector<HTMLElement>(".pop")!.dispatchEvent(inside); flushSync();
+  expect(inside.defaultPrevented).toBe(true);
+  expect(outer).not.toHaveBeenCalled();
+  expect(document.querySelector(".pop")).toBeNull();
+  expect(document.activeElement).toBe(help);
+  help.click(); flushSync();
+  const inField = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.querySelector("textarea")!.dispatchEvent(inField); flushSync();
+  expect(inField.defaultPrevented).toBe(true);
+  expect(document.querySelector(".pop")).toBeNull();
+  document.body.removeEventListener("keydown", outer);
 });
 
 it("пусто: кнопки только тех операторов, что есть в запросе", () => {
@@ -110,6 +134,46 @@ it("Enter запускает поиск, IME не запускает", () => {
   expect(search).not.toHaveBeenCalled();
   field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   expect(search).toHaveBeenCalledTimes(1);
+});
+
+it("после смены области прежняя выдача помечена; число результатов её не помечает", () => {
+  app.tree = buildTree([{ path: "docs/adr/a.md", module: "adr", title: "А", chunks: 1 }], "docs");
+  app.results = output([hit("docs/adr/a.md", 1, "Документ/Сроки")]);
+  app.displayed = { requestId: "r1", project: "C:/p", query: "возврат", modules: [], files: [], limit: null };
+  app.count = 7; flushSync();
+  expect(document.body.textContent).not.toContain("относится к прежней области");
+  app.selected = new Set(["adr"]); flushSync();
+  expect(document.body.textContent).toContain("Выдача ниже относится к прежней области. Нажмите «Найти», чтобы искать в новой.");
+  app.selected = new Set(); flushSync();
+  expect(document.body.textContent).not.toContain("относится к прежней области");
+});
+
+it("отметка «Добавлено в «Новые темы»» получает фокус вместо исчезнувшей кнопки", async () => {
+  vi.spyOn(app, "markMissing").mockImplementation(async () => { app.markedRequest = "r1"; });
+  app.results = output([hit("a.md", 1, "Документ/Сроки")]);
+  app.displayed = { requestId: "r1", project: "C:/p", query: "возврат", modules: [], files: [], limit: null }; flushSync();
+  button("Не хватило знаний").focus(); button("Не хватило знаний").click();
+  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+  expect(document.activeElement).toBe(document.querySelector(".marked"));
+});
+
+it("баннер переиндексации называет модели без служебной приставки", () => {
+  app.status = { model: { index: "builtin:BAAI/bge-m3", settings: "remote:text-embedding-3-small" } } as typeof app.status;
+  app.projects[0].state = "reindex_required"; flushSync();
+  expect(document.body.textContent).toContain("Индекс построен моделью BAAI/bge-m3, а в настройках выбрана text-embedding-3-small.");
+  app.status = { model: { index: "builtin:bge", settings: "remote:bge" } } as typeof app.status; flushSync();
+  expect(document.body.textContent).toContain("моделью bge (встроенная), а в настройках выбрана bge (удалённый провайдер)");
+});
+
+it("ошибка поиска ведёт в журнал, ошибка самого запроса — нет; сбой оценки ведёт в настройки моделей", () => {
+  const settings = vi.spyOn(app, "openSettings").mockImplementation(() => {});
+  app.searchError = new BarsError("диск недоступен"); flushSync();
+  button("Открыть журнал").click(); expect(settings).toHaveBeenCalledWith("logs");
+  app.searchError = new BarsError("в запросе нет ни одного слова", "invalid_params"); flushSync();
+  expect(button("Открыть журнал")).toBeUndefined();
+  app.searchError = null; app.results = output([], { rerank_error: "провайдер не ответил." }); app.searchedQuery = "возврат"; flushSync();
+  expect(document.body.textContent).toContain("Причина: провайдер не ответил.");
+  button("Открыть настройки").click(); expect(settings).toHaveBeenLastCalledWith("models");
 });
 
 it("переиндексация не заменяет подпись области", () => {

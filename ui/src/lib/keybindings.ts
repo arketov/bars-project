@@ -2,6 +2,8 @@ import { label as uiLabel } from "./labels";
 import { panelTitles } from './workspace-layout';
 export type Platform = 'windows' | 'macos';
 export type Context = 'window' | 'panel' | 'document' | 'editor' | 'graph' | 'target' | 'result' | 'topics' | 'notification' | 'mcp' | 'logs' | 'indexing';
+/** Подписи контекстов для окна. */
+export const contextTitles: Record<Context, string> = { window: 'везде', panel: 'в панели', document: 'в документе', editor: 'в редакторе', graph: 'в графе', target: 'на выбранном', result: 'на результате', topics: 'в новых темах', notification: 'в уведомлениях', mcp: 'в статистике MCP', logs: 'в логах', indexing: 'в индексации' };
 export interface Binding { code: string; modifiers: string[] }
 export type Overrides = Record<string, Binding | null>;
 export interface Profile { version: number; revision: number; platforms: Partial<Record<Platform, Overrides>> }

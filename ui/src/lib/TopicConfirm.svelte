@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  // Подтверждение разрушающего действия над «Новыми темами»: удаление темы и очистка списка (design.md, «Состояния экрана»).
+  // Подтверждение необратимого действия над «Новыми темами»: удаление, объединение тем и очистка списка (design.md, «Состояния экрана»).
   // Фокус стоит на «Отмене»; Escape и «Отмена» ничего не меняют.
   let {
     title,
@@ -15,8 +15,15 @@
   let dialog: HTMLDialogElement;
   let cancel: HTMLButtonElement;
   onMount(() => {
-    dialog.showModal();
+    const element = dialog;
+    const previous = document.activeElement as HTMLElement | null;
+    element.showModal();
     cancel.focus();
+    // Диалог убирается из DOM без close(): фокус возвращается на открывшую кнопку вручную.
+    return () => {
+      element.close?.();
+      queueMicrotask(() => { if (previous?.isConnected) previous.focus(); });
+    };
   });
 </script>
 

@@ -4,9 +4,9 @@ import ResultCard from "./ResultCard.svelte";
 import { groupHits } from "./search-results";
 import type { ScoreKind, SearchHit } from "./types";
 
-const { state } = vi.hoisted(() => ({ state: { showScores: false } }));
-vi.mock("./app.svelte", () => ({ app: { viewer: null, get showScores() { return state.showScores; }, results: { applied: { signals: ["rerank", "fulltext", "exact"] } }, openDocument: vi.fn() } }));
-vi.mock("./api", () => ({ copyText: vi.fn() }));
+const { state, copyText, flash } = vi.hoisted(() => ({ state: { showScores: false }, copyText: vi.fn(), flash: vi.fn() }));
+vi.mock("./app.svelte", () => ({ app: { viewer: null, get showScores() { return state.showScores; }, results: { applied: { signals: ["rerank", "fulltext", "exact"] } }, openDocument: vi.fn(), flash } }));
+vi.mock("./api", () => ({ copyText }));
 
 const hit = (first: number, score: number, kind: ScoreKind = "rerank"): SearchHit => ({
   path: "docs/search.md", module: "features", title: "Search", heading_chain: `Search/Раздел ${first}`, first_line: first, last_line: first + 2,
@@ -37,6 +37,17 @@ describe("карточка документа", () => {
     expect(host.querySelector(".sec:not(.open) mark")?.textContent).toBe("Порог");
     expect(host.querySelector(".score")).toBeNull();
     expect(host.querySelector(".sig")).toBeNull();
+  });
+  it("«Скопировать путь и строку» сообщает об успехе и об отказе буфера", async () => {
+    const host = show([hit(3, 0.9)]);
+    const copy = [...host.querySelectorAll("button")].find(b => b.textContent === "Скопировать путь и строку")!;
+    copyText.mockResolvedValueOnce(undefined);
+    copy.click(); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(copyText).toHaveBeenCalledWith("docs/search.md:3");
+    expect(flash).toHaveBeenLastCalledWith("Путь и строка скопированы");
+    copyText.mockRejectedValueOnce(new Error("буфер занят"));
+    copy.click(); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(flash).toHaveBeenLastCalledWith("Не удалось скопировать в буфер обмена", true);
   });
   it("«показать баллы» добавляет число и разбор по сигналам; score_kind none — без оценки", () => {
     state.showScores = true;

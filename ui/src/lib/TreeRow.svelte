@@ -8,12 +8,16 @@
   import { plural } from "./format";
   import { checkState, type TreeNode } from "./tree";
   import TreeRow from "./TreeRow.svelte";
+  import { treeState } from "./tree-state.svelte";
 
   /** `wt` — имя worktree, если строка в дереве вида worktree; `null` — основной checkout. */
   let { node, forceOpen = false, wt = null }: { node: TreeNode; forceOpen?: boolean; wt?: string | null } = $props();
   const NO_SELECTION: ReadonlySet<string> = new Set();
 
-  let opened = $state(false);
+  const opened = $derived(treeState.isExpanded(wt, node.path));
+  const setOpened = (value: boolean) => treeState.setExpanded(wt, node.path, value);
+  /** Открытый документ: пара «вид, путь», чтобы одноимённые файлы worktree и проекта не путались. */
+  const selected = $derived(!!node.documentPath && treeState.shown?.path === node.documentPath && treeState.shown.wt === wt);
   const isDir = $derived(node.kind !== "file");
   const open = $derived(forceOpen || opened);
   /** Галочки стоят только в виде, которому принадлежит выбор (`selectionView`): в чужом виде строка пуста. */
@@ -24,10 +28,12 @@
   const icon = $derived(isDir ? folderIcon(appearance.data, styleKey) : null);
   const fragments = $derived(`${node.chunks} ${plural(node.chunks, ["фрагмент", "фрагмента", "фрагментов"])}`);
   const title = $derived(node.path === "." ? "корень документации" : isDir ? `${node.path}/` : node.path.replace(/^\.\//, ""));
+  /** Название из индекса рядом с путём; у неиндексированного документа `title` — это имя файла. */
+  const hint = (path: string) => (node.title && node.indexed !== false && node.title !== node.label ? `${node.title} — ${path}` : path);
   /** Т-32: имя папки работает как файл — открывает её Index.md и раскрывает папку; клик по чекбоксу отмечает область поиска. */
   function openFolder() {
     if (node.indexPath) void app.openDocument({ path: node.indexPath, title: node.label, first_line: 0, last_line: 0, ...(wt ? { wt } : {}) }, true);
-    if (!open) opened = true;
+    if (!open) setOpened(true);
   }
   function folderClick(event: MouseEvent) {
     event.preventDefault();
@@ -36,34 +42,35 @@
   function keyboard(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.target instanceof HTMLInputElement) return;
     const row = event.currentTarget as HTMLElement;
-    const rows = [...(row.closest('.tree')?.querySelectorAll<HTMLElement>('.row') ?? [])].filter(item => !!item.getClientRects().length);
+    const rows = [...(row.closest('.tree')?.querySelectorAll<HTMLElement>('.row[data-tree-node]') ?? [])].filter(item => !!item.getClientRects().length);
     const index = rows.indexOf(row);
     if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
       event.preventDefault();
       rows[event.key === 'Home' ? 0 : event.key === 'End' ? rows.length-1 : Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)))]?.focus();
     } else if (event.key === 'ArrowRight' && isDir) {
-      event.preventDefault(); if (!open) opened=true; else row.parentElement?.querySelector<HTMLElement>('.kids .row')?.focus();
+      event.preventDefault(); if (!open) setOpened(true); else row.parentElement?.querySelector<HTMLElement>('.kids .row')?.focus();
     } else if (event.key === 'ArrowLeft') {
-      event.preventDefault(); if (isDir && open && !forceOpen) opened=false; else row.parentElement?.parentElement?.closest('.node')?.querySelector<HTMLElement>(':scope > .row')?.focus();
+      event.preventDefault(); if (isDir && open && !forceOpen) setOpened(false); else row.parentElement?.parentElement?.closest('.node')?.querySelector<HTMLElement>(':scope > .row')?.focus();
     } else if (event.key === ' ') { event.preventDefault(); app.toggleNode(node.path,check!=='all',wt); }
-    else if (event.key === 'Enter') { event.preventDefault(); if (isDir) { if (node.indexPath) openFolder(); else opened=!opened; } else if (node.documentPath) void app.openDocument({path:node.documentPath,title:node.label,first_line:0,last_line:0,...(wt?{wt}:{})}); }
+    else if (event.key === 'Enter') { event.preventDefault(); if (isDir) { if (node.indexPath) openFolder(); else if (!forceOpen) setOpened(!opened); } else if (node.documentPath) void app.openDocument({path:node.documentPath,title:node.label,first_line:0,last_line:0,...(wt?{wt}:{})}); }
   }
 </script>
 
 <div class="node {node.kind}" class:open>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex: строка получает фокус для ContextMenu/Shift+F10. -->
-  <div class="row" use:treeCommandAdapter={node.path} data-menu-kind={wt ? undefined : isDir ? "folder" : "file"} data-menu-place={wt ? undefined : "tree"} data-document-path={node.documentPath} data-folder-path={isDir ? node.path : undefined} data-tree-node={node.path} data-tree-kind={node.kind} data-folder-kind={node.path === "." ? "Корневые документы" : node.kind === "module" ? "Модуль" : "Папка"} tabindex="0" role="treeitem" aria-selected={!!node.documentPath && app.viewer?.hit.path === node.documentPath} aria-expanded={isDir ? open : undefined} aria-label={title} onkeydown={keyboard}>
+  <div class="row" use:treeCommandAdapter={node.path} data-menu-kind={wt ? undefined : isDir ? "folder" : "file"} data-menu-place={wt ? undefined : "tree"} data-document-path={node.documentPath} data-folder-path={isDir ? node.path : undefined} data-tree-node={node.path} data-tree-kind={node.kind} data-wt={wt ?? undefined} data-folder-kind={node.path === "." ? "Корневые документы" : node.kind === "module" ? "Модуль" : "Папка"} tabindex="-1" role="treeitem" aria-selected={selected} aria-expanded={isDir ? open : undefined} aria-label={title} onkeydown={keyboard}>
     {#if isDir}
-      <button class="caret" aria-label={open ? "Свернуть" : "Развернуть"} onclick={() => (opened = !opened)}>
+      <button class="caret" tabindex="-1" aria-label={open ? "Свернуть" : "Развернуть"} onclick={() => { if (!forceOpen) setOpened(!opened); }}>
         <Icon name="chevron-right" size={10} width={2} />
       </button>
     {:else}
       <span class="spacer"></span>
     {/if}
-    <label {title} class:directory={isDir} class:nested-folder={!!node.nested}>
+    <label title={hint(title)} class:directory={isDir} class:nested-folder={!!node.nested}>
       {#if !node.nested}
         <input
           type="checkbox"
+          tabindex="-1"
           aria-label={title}
           checked={check === "all"}
           indeterminate={check === "some"}
@@ -74,7 +81,7 @@
     </label>
     {#if !isDir && node.documentPath}
       {#if color}<span class="dot" style:background={color} aria-hidden="true"></span>{/if}
-      <button class="nm filename" title={node.documentPath} onclick={() => app.openDocument({ path: node.documentPath!, title: node.label, first_line: 0, last_line: 0, ...(wt ? { wt } : {}) })}>{node.label}</button>
+      <button class="nm filename" tabindex="-1" title={hint(node.documentPath)} onclick={() => app.openDocument({ path: node.documentPath!, title: node.label, first_line: 0, last_line: 0, ...(wt ? { wt } : {}) })}>{node.label}</button>
     {/if}
     {#if node.nested}
       {#if node.nested.kind === "worktree"}
@@ -100,6 +107,8 @@
   .row { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: var(--r-md); user-select: none; }
   .row:hover { background: var(--panel-2); }
   .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .row[aria-selected="true"] { background: var(--accent-soft); }
+  .row[aria-selected="true"] .nm { color: var(--accent-text); }
   .caret { width: 18px; height: 18px; border: 0; background: none; display: grid; place-items: center; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); padding: 0; flex: none; }
   .open > .row .caret { transform: rotate(90deg); }
   label { display: flex; align-items: center; gap: 8px; cursor: pointer; }

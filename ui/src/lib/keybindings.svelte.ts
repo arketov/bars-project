@@ -1,5 +1,7 @@
 import { inTauri } from './api';
 import { catalog, bindingFor, fromEvent, label, platform, validate, runtimeOverrides, type Binding, type Overrides, type Snapshot } from './keybindings';
+/** Несохранённые правки вкладки: `base` — карта (JSON), от которой они начаты. */
+export interface Draft { bindings: Overrides; revision: number; recovery: string | null; base: string }
 const empty = (): Snapshot => ({ profile: { version: 1, revision: 0, platforms: {} }, error: null, recovery: null });
 class Keybindings {
   snapshot = $state<Snapshot>(empty());
@@ -7,13 +9,15 @@ class Keybindings {
   available = $state(false);
   recording = $state(false);
   active = $state<Overrides>({});
+  /** Переживает уход с вкладки «Сочетания клавиш»; `null` — править нечего. */
+  draft = $state.raw<Draft | null>(null);
   async load() {
     try {
       if (!inTauri()) throw new Error('Профиль сохраняется только в приложении bars');
       const { invoke } = await import('@tauri-apps/api/core');
       this.accept(await invoke<Snapshot>('keybindings_get'));
       this.available = true;
-    } catch (error) { this.error = String(error); this.available = false; }
+    } catch (error) { this.error = error instanceof Error ? error.message : String(error); this.available = false; }
   }
   accept(snapshot: Snapshot) {
     if (!snapshot.error && snapshot.profile.revision < this.snapshot.profile.revision) return;
@@ -31,6 +35,7 @@ class Keybindings {
     const { invoke } = await import('@tauri-apps/api/core');
     const snapshot = await invoke<Snapshot>('keybindings_save', { platform, bindings, expectedRevision: revision, recovery });
     this.accept(snapshot);
+    this.draft = null;
   }
   hint(id: string) { const command = catalog.find(c => c.id === id); return command ? label(bindingFor(command, this.active, platform)) : ''; }
   aria(id: string) { const binding=this.binding(id); return binding ? [...binding.modifiers,binding.code.replace(/^Key|^Digit/,'').replace('Comma',',')].join('+') : undefined; }

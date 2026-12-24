@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "./app.svelte";
 import { buildTree, projectPathOf } from "./tree";
 import { destinations, entries, parentNodePath } from "./entries.svelte";
+import { flushSync, mount, tick, unmount } from "svelte";
+import EntryDialog from "./EntryDialog.svelte";
 import { BarsError } from "./types";
 
 const api = vi.hoisted(() => ({
@@ -161,6 +163,50 @@ describe("операции с файлами и папками", () => {
     expect(destinations(app.tree, file).map((d) => d.path)).toEqual([".", "a", "a/b", "a/empty-inner", "empty"]);
     expect(parentNodePath(file)).toBe("a");
     expect(parentNodePath(app.tree[0].children[0])).toBe(".");
+  });
+
+  it("папки назначения названы как в дереве, нынешняя помечена", () => {
+    const file = app.tree[1].children.find((c) => c.name === "x.md")!;
+    const labels = destinations(app.tree, file).map((d) => d.label);
+    expect(labels).toContain(`${app.tree[1].label} — сейчас здесь`);
+    expect(labels).toContain("Empty");
+  });
+
+  it("диалог называет путь, не теряет фокус и говорит, что ссылки править не нужно", async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+    entries.open("rename", "a/x.md");
+    const el = document.createElement("div"); document.body.append(el);
+    const dialog = mount(EntryDialog, { target: el }); flushSync();
+    expect(el.textContent).toContain("Файл: a/x.md");
+    expect(el.textContent).toContain("Перед переименованием bars покажет, какие ссылки изменятся.");
+    const input = el.querySelector("input")!;
+    input.value = "z.md"; input.dispatchEvent(new Event("input", { bubbles: true })); flushSync();
+    el.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(el.querySelector('button[type="submit"]')));
+    expect(el.textContent).toContain("Ссылки править не нужно.");
+    expect(el.textContent).not.toContain("Перед переименованием");
+    api.entryMove.mockResolvedValueOnce({ status: "error", kind: "exists", message: "уже есть в этой папке" });
+    el.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    await unmount(dialog); el.remove();
+  });
+
+  it("после отмены фокус возвращается на строку дерева, после удаления — на соседнюю", async () => {
+    const host = document.createElement("div"); host.className = "tree";
+    host.innerHTML = ["a/x.md", "a/b", "./root.md"].map((path) => `<div class="row" tabindex="-1" data-tree-node="${path}"></div>`).join("");
+    document.body.append(host);
+    const row = (path: string) => host.querySelector<HTMLElement>(`[data-tree-node="${path}"]`)!;
+    row("a/x.md").focus();
+    entries.open("rename", "a/x.md");
+    (document.activeElement as HTMLElement).blur();
+    entries.cancel(); await tick();
+    expect(document.activeElement).toBe(row("a/x.md"));
+    api.entryTrash.mockResolvedValue({ status: "ok", path: "docs/a/x.md" });
+    entries.open("trash", "a/x.md");
+    await vi.waitFor(() => expect(entries.deleteState).toBe("ready"));
+    await entries.submit(""); await tick();
+    expect(document.activeElement).toBe(row("a/b"));
+    host.remove();
   });
 
   it("новый документ создаётся в папке по пути проекта и открывается", async () => {

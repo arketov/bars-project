@@ -154,7 +154,10 @@ export const emptyResultLabel = (summary: AuditSummary): string =>
 export function stateNote(summary: AuditSummary, list: Pick<AuditList, "reindex_required" | "indexing">): string {
   if (summary.state === "failed") return summary.error || "Запуск не удался.";
   if (summary.state === "partial") return summary.error || "Запуск неполный: прежний полный результат сохранён.";
-  if (summary.kind !== "broken_links" && list.reindex_required) return "Индекс требует переиндексации: аудит не запустить, показан прежний результат.";
+  if (summary.kind !== "broken_links" && list.reindex_required) {
+    const previous = summary.result_run_id === undefined ? "" : " Ниже — прежний результат.";
+    return `Индекс требует переиндексации: без неё аудит не запустить.${previous}`;
+  }
   if (summary.kind !== "broken_links" && list.indexing) return "Идёт индексация: результат может быть неполным.";
   return "";
 }

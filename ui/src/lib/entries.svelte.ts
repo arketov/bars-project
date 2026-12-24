@@ -1,9 +1,11 @@
 // Операции с файлами и папками дерева (Т-33): запрос из меню → диалог → команда → перечитанное дерево.
 // Устройство — docs/features/knowledge-base/tree-and-files.md.
 
+import { tick } from "svelte";
 import { app } from "./app.svelte";
 import { entryCreateDir, entryCreateDoc, entryMove, entryPlanDelete, entryPlanMove, entryTrash, type DeletePlan, type EntryResult, type MovePreview } from "./api";
-import { findNode, projectPathOf, type TreeNode } from "./tree";
+import { findNode, projectPathOf, relativeToDocs, type TreeNode } from "./tree";
+import { mainRows, treeState } from "./tree-state.svelte";
 import { moved } from "./moved.svelte";
 
 export type EntryAction = "newDoc" | "newDir" | "rename" | "move" | "trash";
@@ -49,12 +51,14 @@ export function parentNodePath(node: TreeNode): string {
 }
 
 export function destinations(tree: TreeNode[], moving: TreeNode): Destination[] {
-  const list: Destination[] = [{ path: ".", label: "Корень документации", depth: 0 }];
+  const here = parentNodePath(moving);
+  const named = (path: string, label: string) => (path === here ? `${label} — сейчас здесь` : label);
+  const list: Destination[] = [{ path: ".", label: named(".", "Корень документации"), depth: 0 }];
   const walk = (nodes: TreeNode[], depth: number) => {
     for (const node of nodes) {
       if (node.kind === "file" || node.path === ".") continue;
       if (isDirectory(moving) && (node.path === moving.path || node.path.startsWith(moving.path + "/"))) continue;
-      list.push({ path: node.path, label: node.name, depth });
+      list.push({ path: node.path, label: named(node.path, node.label), depth });
       walk(node.children, depth + 1);
     }
   };
@@ -74,6 +78,9 @@ class Entries {
   deletePlan = $state<DeletePlan | null>(null);
   /** Номер подсчёта: ответ закрытого или переоткрытого диалога его не перезаписывает. */
   private planSeq = 0;
+  /** Куда вернуть фокус после диалога: элемент, с которого открыли, и строка дерева. */
+  private opener: HTMLElement | null = null;
+  private returnPath: string | null = null;
 
   /** Открывает диалог для узла дерева; `nodePath` — путь узла (`.` — корень документации). */
   open(action: EntryAction, nodePath: string): void {
@@ -87,6 +94,8 @@ class Entries {
     this.error = null;
     this.preview = null; this.report = null;
     this.deletePlan = null; this.deleteState = "loading";
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.returnPath = node.path;
     const request: EntryRequest = { action, project, docsRoot: app.docsRoot, node, name: nodeName(node), docs: countDocs(node) };
     this.request = request;
     if (action === "trash") void this.planDelete(request, ++this.planSeq);
@@ -106,8 +115,21 @@ class Entries {
     this.deleteState = plan?.links_checked ? "ready" : "unchecked";
   }
 
+  /** Из дерева и пропавшего пункта меню фокус идёт на строку, из вкладки или карточки — обратно на элемент. */
+  private returnFocus(): void {
+    const opener = this.opener, path = this.returnPath;
+    this.opener = null;
+    void tick().then(() => {
+      if (this.request) return;
+      const kept = opener?.isConnected && opener !== document.body ? opener : null;
+      const row = mainRows().find((item) => item.dataset.treeNode === path);
+      (kept && !kept.closest(".tree, [role=menu]") ? kept : row ?? kept)?.focus();
+    });
+  }
+
   cancel(): void {
     if (this.busy) return;
+    if (this.request) this.returnFocus();
     this.request = null;
     this.error = null;
     this.preview = null; this.report = null;
@@ -169,6 +191,17 @@ class Entries {
         this.request = null;
         return;
       }
+      if (request.action === "trash") {
+        // Соседняя строка берётся, пока удаляемая ещё на экране.
+        const rows = mainRows(), from = rows.findIndex((item) => item.dataset.treeNode === node.path);
+        const next = rows.slice(from + 1).find((item) => !inside(item.dataset.treeNode!, node.path, node.kind === "file"));
+        this.returnPath = from < 0 ? null : (next ?? rows[from - 1])?.dataset.treeNode ?? null;
+      } else if ((request.action === "rename" || request.action === "move") && result.path) {
+        const relative = relativeToDocs(result.path, request.docsRoot);
+        this.returnPath = node.kind === "file" && !relative.includes("/") ? `./${relative}` : relative;
+        treeState.moved(node.path, this.returnPath);
+        treeState.reveal(this.returnPath);
+      }
       this.report = result.failed?.length ? result.failed : null;
       if (!this.report) this.request = null;
       if (request.action === "trash") moved.trashed(project, at(node.path));
@@ -190,6 +223,7 @@ class Entries {
       } else {
         app.flash(request.action === "rename" ? "Переименовано" : "Перемещено");
       }
+      if (!this.report && request.action !== "newDoc" && request.action !== "newDir") this.returnFocus();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     } finally {

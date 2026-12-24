@@ -2,6 +2,7 @@
 // Формат ответов — docs/architecture/protocol.md, «Методы новых тем (только окно)».
 
 import { plural } from "./format";
+import { label } from "./labels";
 
 export type TopicStatus = "open" | "materials_found" | "resolved";
 export type TopicFilter = "active" | "materials_found" | "resolved";
@@ -89,7 +90,7 @@ export const REASON_LABEL: Record<string, string> = {
 
 const INCOMPLETE_LABEL: Record<string, string> = {
   indexing: "идёт индексация",
-  rerank_unavailable: "rerank недоступен; проверка знаний не завершена",
+  rerank_unavailable: "оценка моделью недоступна; проверка не завершена",
   model_loading: "модель ещё загружается",
   reindex_required: "нужна переиндексация после смены модели",
   scope_missing: "область больше недоступна",
@@ -201,7 +202,7 @@ export function appliedParams(check: TopicCheck): string {
   try {
     const value = JSON.parse(check.params) as Record<string, unknown>;
     const parts: string[] = [];
-    if (value.score_kind === "rerank" || value.score_kind === "cosine") parts.push(`оценка ${value.score_kind}`);
+    if (value.score_kind === "rerank" || value.score_kind === "cosine") parts.push(label("score", value.score_kind).text.toLowerCase());
     if (typeof value.min_score === "number") parts.push(`порог ${value.min_score.toFixed(2).replace(".", ",")}`);
     if (typeof value.results === "number") parts.push(`результатов ${value.results}`);
     if (typeof value.candidates === "number") parts.push(`кандидатов ${value.candidates}`);

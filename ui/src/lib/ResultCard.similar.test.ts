@@ -20,7 +20,7 @@ it("opens similar from the search card and opens its neighbor at the returned ra
   const entry = [...target.querySelectorAll("button")].find(b => b.textContent === "Похожие разделы")!;
   entry.click(); flushSync(); await settle();
   expect(rpc.mock.lastCall).toEqual(["similar", { cwd: "C:/project", project: "C:/project", chunk_id: source.chunk_id, modules: [] }]);
-  target.querySelector<HTMLButtonElement>("[aria-label=\"Похожие разделы\"] article button")!.click(); expect(open).toHaveBeenCalledWith(neighbor);
+  target.querySelector<HTMLButtonElement>("[aria-label=\"Похожие разделы\"] article button")!.click(); expect(open).toHaveBeenCalledWith({ ...neighbor, fromSearch: true });
   entry.click(); flushSync(); expect(target.querySelector('[aria-label="Похожие разделы"]')).toBeNull();
 });
 it("explains the unavailable action for a result from an old worker without a chunk ID", () => {

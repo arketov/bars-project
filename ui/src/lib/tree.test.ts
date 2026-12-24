@@ -128,6 +128,11 @@ describe("фильтр", () => {
     expect(filterTree(tree(), "нет такого")).toEqual([]);
     expect(filterTree(tree(), "  ")).toHaveLength(4);
   });
+
+  it("находит документ по названию из индекса, которого нет ни в имени, ни в пути", () => {
+    const titled = buildTree([{ path: "docs/search/hybrid.md", module: "search", title: "Гибридный поиск", chunks: 1 }], "docs");
+    expect(filterTree(titled, "гибрид")[0].children.map((c) => c.path)).toEqual(["search/hybrid.md"]);
+  });
 });
 
 describe("buildTree: вложенные проекты (Т-7)", () => {

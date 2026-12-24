@@ -17,7 +17,7 @@ const summary = (kind: AuditSummary["kind"], over: Partial<AuditSummary> = {}): 
   schedules: kind === "broken_links" ? ["off", "daily", "weekly", "on_change"] : ["off", "daily", "weekly"], ...over,
 });
 const broken: AuditFinding = { fingerprint: "a".repeat(32), ignored: false, standing: "new", tag: "broken", group: "main", reason: "Ссылка на документ, которого нет", subjects: [{ path: "docs/a.md", first_line: 14, last_line: 14, heading: "", role: "document" }], detail: "Нет → нет.md" };
-const goneOne: AuditFinding = { ...broken, standing: "gone", subjects: [{ ...broken.subjects[0], path: "docs/b.md" }] };
+const goneOne: AuditFinding = { ...broken, fingerprint: "b".repeat(32), standing: "gone", subjects: [{ ...broken.subjects[0], path: "docs/b.md" }] };
 const duplicate: AuditFinding = {
   fingerprint: "d".repeat(32), ignored: false,
   standing: "known", tag: "partial", group: "main", reason: "Заметная часть текста скопирована", score: 0.62,
@@ -91,17 +91,55 @@ it("числовое расхождение показывает оба исто
     }
     return base(method,params);
   });
+  const flash = vi.spyOn(app, "flash");
   const host = show(AuditsPage); await settle();
   const c = card(host,"Противоречия"); button(c,"Показать находки")!.click(); await settle();
   expect(c.textContent).toContain("30 ↔ 60"); expect(c.querySelectorAll(".subject")).toHaveLength(2);
   button(c,"Игнорировать")!.click(); await settle();
   expect(c.querySelector(".finding")).toBeNull();
+  expect(flash).toHaveBeenCalledWith("Находка скрыта. Чтобы вернуть, включите «Игнорируемые» вверху");
   const label = [...host.querySelectorAll("label")].find(l => l.textContent?.trim() === "Игнорируемые")!;
   label.querySelector<HTMLInputElement>("input")!.click(); await settle();
+  expect(c.querySelector(".finding")!.textContent).toContain("игнорируется");
   button(c,"Вернуть")!.click(); await settle();
   expect(button(c,"Игнорировать")).toBeDefined();
+  expect(c.querySelector(".finding")!.textContent).not.toContain("игнорируется");
+  flash.mockRestore();
 });
 
+it("после «Игнорировать» фокус идёт на соседнюю находку, из пустого списка — на «Скрыть находки»", async () => {
+  const base = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (method, params) => {
+    if (method !== "audit_ignore") return base(method, params);
+    findings.broken_links = findings.broken_links.filter(f => f.fingerprint !== params?.fingerprint);
+    return { ignored: true };
+  });
+  const host = show(AuditsPage); await settle();
+  const c = card(host, "Битые ссылки"); button(c, "Показать находки")!.click(); await settle();
+  const press = async () => { const b = button(c, "Игнорировать")!; b.focus(); b.click(); await settle(); };
+  await press();
+  expect(c.querySelectorAll(".finding")).toHaveLength(1);
+  expect(c.textContent).toContain("docs/b.md");
+  expect(document.activeElement).toBe(button(c, "Игнорировать"));
+  await press();
+  expect(c.querySelectorAll(".finding")).toHaveLength(0);
+  expect(document.activeElement).toBe(button(c, "Скрыть находки"));
+});
+it("перечитывание раскрытого списка не убирает прежние находки до ответа и после ошибки, смена переключателя убирает", async () => {
+  const host = show(AuditsPage); await settle();
+  const c = card(host, "Битые ссылки"); button(c, "Показать находки")!.click(); await settle();
+  const base = invoke.getMockImplementation()!;
+  let fail: (error: Error) => void = () => {};
+  invoke.mockImplementation(async (method, params) => method === "audit_findings" ? new Promise((_, reject) => { fail = reject; }) : base(method, params));
+  audits = audits.map(a => a.kind === "broken_links" ? { ...a, result_run_id: 2 } : a);
+  await app.audits.load(true); await settle();
+  expect(c.querySelectorAll(".finding")).toHaveLength(2);
+  fail(new Error("воркер не ответил")); await settle();
+  expect(c.textContent).toContain("воркер не ответил");
+  expect(c.querySelectorAll(".finding")).toHaveLength(2);
+  void app.audits.setShowIgnored(true); await settle();
+  expect(c.querySelectorAll(".finding")).toHaveLength(0);
+});
 it("показывает виды с состоянием, временем и числом находок, а блок новых тем — входом", async () => {
   const host = show(AuditsPage);
   await settle();
@@ -190,6 +228,12 @@ it("состояния: индекс не готов, упавший запус�
   await settle();
   expect(host.textContent).toContain("Индекс требует переиндексации");
   expect(card(host, "Дубли").textContent).toContain("ошибка");
+  expect(button(card(host, "Дубли"), "Запустить")!.disabled).toBe(true);
+  expect(button(card(host, "Битые ссылки"), "Запустить")!.disabled).toBe(false);
+  expect(host.textContent).toContain("«Дубли» и «Противоречия» не запустить");
+  button(host, "Переиндексировать…")!.click();
+  expect(app.consentOpen).toBe(true);
+  app.consentOpen = false;
 
   app.audits.bind(null);
   app.audits.bind(project.path);

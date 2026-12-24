@@ -40,11 +40,14 @@
 
   /** Узкое окно: список и карточка сменяют друг друга внутри одного экрана («К списку»). */
   let cardOpen = $state(store.selectedId !== null);
-  let confirm = $state<"delete" | "clear" | null>(null);
+  let confirm = $state<"delete" | "clear" | "merge" | null>(null);
   let editing = $state(false);
   let draft = $state("");
   let mergeSource = $state("");
   let listEl: HTMLDivElement | undefined = $state();
+  let backButton: HTMLButtonElement | undefined = $state();
+  let renameButton: HTMLButtonElement | undefined = $state();
+  let renameInput: HTMLInputElement | undefined = $state();
 
   const activeTopics = $derived(store.topics.filter(isActive));
   const batchRunning = $derived(store.batch !== null);
@@ -57,34 +60,57 @@
     if (listEl) listEl.scrollTop = store.scrollTop;
   });
 
-  function pick(topic: TopicSummary) {
+  /** Кнопка «К списку» видна только в узкой панели, где список и карточка сменяют друг друга. */
+  const narrow = () => !!backButton && getComputedStyle(backButton).display !== "none";
+
+  async function pick(topic: TopicSummary) {
     mergeSource = "";
     cardOpen = true;
     editing = false;
     if (store.selectedId !== topic.id) void store.select(topic.id);
+    await tick();
+    if (narrow()) backButton?.focus();
   }
 
-  function startRename() {
+  async function backToList() {
+    cardOpen = false;
+    await tick();
+    listEl?.querySelector<HTMLElement>(`[data-new-topic-id="${store.selectedId}"]`)?.focus();
+  }
+
+  async function startRename() {
     if (!detail) return;
     draft = detail.title;
     editing = true;
+    await tick();
+    renameInput?.focus();
+    renameInput?.select();
+  }
+
+  async function stopRename() {
+    editing = false;
+    await tick();
+    renameButton?.focus();
   }
 
   async function saveRename() {
     if (!detail) return;
     const title = draft.trim();
     if (!title || title === detail.title) {
-      editing = false;
+      await stopRename();
       return;
     }
-    if (await store.rename(detail.id, title)) editing = false;
+    if (await store.rename(detail.id, title)) await stopRename();
   }
 
   function renameKey(event: KeyboardEvent) {
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
       void saveRename();
-    } else if (event.key === "Escape") editing = false;
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      void stopRename();
+    }
   }
 
   async function confirmed() {
@@ -93,6 +119,8 @@
       if (await store.remove(detail.id)) cardOpen = false;
     } else if (action === "clear") {
       if (await store.clear()) cardOpen = false;
+    } else if (action === "merge" && detail) {
+      if (await store.merge(detail.id, Number(mergeSource))) mergeSource = "";
     }
     confirm = null;
   }
@@ -103,6 +131,7 @@
   const latest = $derived(detail?.checks[0] ?? null);
   const previous = $derived(detail?.checks[1] ?? null);
   const decisionNeeded = $derived(detail?.status === "materials_found");
+  const mergeTopic = $derived(store.topics.find((topic) => String(topic.id) === mergeSource));
 
   function emptyTitle(): string {
     if (store.topics.length === 0) return "Новых тем пока нет";
@@ -114,8 +143,8 @@
   {@const summary = summarizeCheck(check)}
   <section class="check" class:old aria-label={heading}>
     <h3>{heading}</h3>
-    <p class="muted small">
-      {dateTime(check.at)} · {check.expanded ? "весь проект (явное расширение)" : "исходная область"} · модель {check.model || "—"}
+    <p class="muted small" title={check.model ? `Модель: ${check.model}` : undefined}>
+      {dateTime(check.at)} · {check.expanded ? "весь проект (явное расширение)" : "исходная область"}
     </p>
     {#if detail && checkIsStale(check, detail)}
       <p class="notice warn">Тема изменилась после этой проверки; повторите её, если нужен актуальный итог.</p>
@@ -248,10 +277,10 @@
 
   <div class="pane card" aria-label="Карточка темы" use:commandAdapter={{
     'topics.copyQuery': { identity: () => detail?.id, run: async () => { await copyText(detail!.variants_list[0]?.text ?? detail!.title); }, reason: () => detail ? undefined : 'Тема не выбрана' },
-    'topics.rename': { identity: () => detail?.id, run: async () => { startRename(); await tick(); document.querySelector<HTMLElement>('[aria-label="Название темы"]')?.focus(); }, reason: () => detail && !store.busy ? undefined : 'Тема не выбрана или занята' },
+    'topics.rename': { identity: () => detail?.id, run: startRename, reason: () => detail && !store.busy ? undefined : 'Тема не выбрана или занята' },
     'topics.delete': { identity: () => detail?.id, run: () => { confirm = 'delete'; }, reason: () => detail && !store.busy ? undefined : 'Тема не выбрана или занята' }
   }}>
-    <button class="back ghost sm" onclick={() => (cardOpen = false)}><Icon name="back" size={13} />К списку</button>
+    <button class="back ghost sm" bind:this={backButton} onclick={backToList}><Icon name="back" size={13} />К списку</button>
     {#if store.selectedId === null}
       <p class="muted placeholder">Выберите тему в списке.</p>
     {:else if store.detailError}
@@ -267,12 +296,12 @@
       <p class="eyebrow">Вопрос к документации</p>
       {#if editing}
         <div class="rename">
-          <input aria-label="Название темы" maxlength="300" bind:value={draft} onkeydown={renameKey} />
+          <input aria-label="Название темы" maxlength="300" bind:this={renameInput} bind:value={draft} onkeydown={renameKey} />
           <button class="btn sm" disabled={store.busy || !draft.trim()} onclick={saveRename}>Сохранить</button>
-          <button class="ghost sm" onclick={() => (editing = false)}>Отмена</button>
+          <button class="ghost sm" onclick={stopRename}>Отмена</button>
         </div>
       {:else}
-        <h2>{detail.title} <button class="link small" onclick={startRename}>Переименовать</button></h2>
+        <h2>{detail.title} <button class="link small" bind:this={renameButton} onclick={startRename}>Переименовать</button></h2>
       {/if}
       <p class="status-line">
         <span class="tag {detail.status}">{checking ? "Проверяем…" : STATUS_LABEL[detail.status]}</span>
@@ -304,9 +333,7 @@
               {/each}
             </select>
           </label>
-          <button class="ghost" disabled={!mergeSource || store.busy || checking || !!store.batch} onclick={async () => {
-            if (await store.merge(detail.id, Number(mergeSource))) mergeSource = "";
-          }}>Объединить темы</button>
+          <button class="ghost" disabled={!mergeSource || store.busy || checking || !!store.batch} onclick={() => (confirm = "merge")}>Объединить темы</button>
         </details>
       {/if}
       {#each detail.variants_list as variant (variant.id)}
@@ -350,13 +377,15 @@
 </div>
 </section>
 
-{#if confirm}
+{#if confirm && (confirm !== "merge" || (detail && mergeTopic))}
   <TopicConfirm
-    title={confirm === "clear" ? "Очистить список?" : "Удалить тему?"}
+    title={confirm === "clear" ? "Очистить список?" : confirm === "merge" ? "Объединить темы?" : "Удалить тему?"}
     text={confirm === "clear"
       ? `Будут удалены все темы (${store.topics.length} ${topicsWord(store.topics.length)}) проекта ${project?.name ?? ""}. Сбор новых тем продолжится, если он включён.`
-      : "Удалить тему и сохранённые варианты? Новый запрос может добавить её снова."}
-    confirmLabel={confirm === "clear" ? "Очистить" : "Удалить"}
+      : confirm === "merge"
+        ? `Тема „${mergeTopic?.title}“ исчезнет, её формулировки и обращения перейдут в „${detail?.title}“. Разъединить будет нельзя.`
+        : "Удалить тему и сохранённые варианты? Новый запрос может добавить её снова."}
+    confirmLabel={confirm === "clear" ? "Очистить" : confirm === "merge" ? "Объединить" : "Удалить"}
     busy={store.busy}
     onconfirm={confirmed}
     oncancel={() => (confirm = null)}
@@ -368,7 +397,7 @@
   .vhead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px 22px; border-bottom: 1px solid var(--line); }
   .vt { flex: 1; min-width: 0; }
   .vt b { display: block; font-size: var(--fs-lg); }
-  .vt small { display: block; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vt small { display: block; color: var(--muted); font-size: var(--fs-sm); }
   .iconbtn { border: 1px solid transparent; background: none; color: var(--muted); padding: 5px; border-radius: var(--r-md); display: grid; place-items: center; }
   .iconbtn:hover { background: var(--panel-2); border-color: var(--line); color: var(--text); }
   .frame { flex: 1; display: grid; min-width: 0; min-height: 0; container-type: inline-size; }

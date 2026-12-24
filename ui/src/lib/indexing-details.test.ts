@@ -4,6 +4,7 @@ import IndexingPage from "./IndexingPage.svelte";
 import SearchPane from "./SearchPane.svelte";
 import App from "../App.svelte";
 import { theme } from "./theme.svelte";
+import { mockCall } from "./mock";
 import { app } from "./app.svelte";
 import type { Operation, OperationEventsOutput } from "./types";
 
@@ -74,7 +75,7 @@ it("does not claim an up-to-date index without a result or after a connection fa
   expect(document.body.textContent).toContain("Подтверждённый итог недоступен");
   invoke.mockRejectedValue(new Error("Воркер занят")); app.openIndexing(); await settle();
   expect(document.body.textContent).toContain("Воркер занят");
-  expect(document.body.textContent).not.toContain("индекс актуален");
+  expect(document.body.textContent).toContain("не подтверждает, что индекс актуален");
 });
 
 it("opens the indexing screen in the full app and keeps it visible on connection loss", async () => {
@@ -134,4 +135,45 @@ it("navigates from the notification center to the correct project while its tree
   expect(document.querySelector('[data-panel-kind="indexing"] h1')?.textContent).toBe(project.name);
   expect(document.body.textContent).toContain("Индекс обновлён · добавлено 2");
   expect(document.querySelector("#notifications-panel")).toBeNull();
+});
+
+async function openSettingsInApp() {
+  vi.spyOn(app, "start").mockImplementation(() => {});
+  vi.spyOn(theme, "start").mockImplementation(() => {});
+  invoke.mockImplementation(async (method, params) => await mockCall(method, params ?? {}) as never);
+  component = mount(App, { target: document.body }); flushSync();
+  const gear = document.querySelector<HTMLButtonElement>('button[title="Настройки"]')!;
+  gear.focus(); gear.click(); flushSync(); await settle();
+  return gear;
+}
+const escape = async (target: Element) => {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await settle();
+};
+
+it("настройки закрывают рабочую область для клавиатуры, Escape возвращает фокус на кнопку", async () => {
+  const gear = await openSettingsInApp();
+  expect(document.querySelector<HTMLElement>(".under-settings")!.inert).toBe(true);
+  expect(document.activeElement).toBe(document.querySelector(".settings-screen .nav button.on"));
+  await escape(document.activeElement!);
+  expect(app.view).toBe("main");
+  expect(document.querySelector<HTMLElement>(".under-settings")!.inert).toBe(false);
+  expect(document.activeElement).toBe(gear);
+});
+
+it("Escape в поле ввода, при открытых уведомлениях и занятый другим обработчиком настройки не закрывает", async () => {
+  await openSettingsInApp();
+  const field = document.createElement("input");
+  document.querySelector(".settings-screen")!.append(field);
+  await escape(field);
+  expect(app.view).toBe("settings");
+  document.querySelector<HTMLButtonElement>(".settings-screen .bell")!.click(); await settle();
+  await escape(document.body);
+  expect(app.view).toBe("settings");
+  expect(document.querySelector(".settings-screen #notifications-panel")).toBeNull();
+  const own = (event: Event) => event.preventDefault();
+  window.addEventListener("keydown", own);
+  await escape(document.body);
+  window.removeEventListener("keydown", own);
+  expect(app.view).toBe("settings");
 });

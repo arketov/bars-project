@@ -69,8 +69,12 @@
     app.view = "graph";
   }
   async function copy(hit: SearchHit) {
-    await copyText(`${hit.path}:${hit.first_line}`);
-    app.flash("Путь скопирован");
+    try {
+      await copyText(`${hit.path}:${hit.first_line}`);
+      app.flash("Путь и строка скопированы");
+    } catch {
+      app.flash("Не удалось скопировать в буфер обмена", true);
+    }
   }
 </script>
 
@@ -111,12 +115,12 @@
           {/if}
           <div class="acts">
             <button class="ghost sm open-btn" onclick={() => openSection(hit)}><Icon name="doc" size={14} />Открыть раздел</button>
-            <button class="ghost sm" title="Скопировать путь и строку раздела" onclick={() => copy(hit)}><Icon name="copy" size={14} />Копировать ссылку</button>
+            <button class="ghost sm" title="Скопировать путь и строку раздела" onclick={() => copy(hit)}><Icon name="copy" size={14} />Скопировать путь и строку</button>
             <button class="ghost sm" disabled={!!wtName} title={wtName ? wtOnly : undefined} onclick={showInGraph}>В графе</button>
-            <button class="ghost sm" disabled={!hit.chunk_id || !project || !!wtName} title={wtName ? wtOnly : hit.chunk_id ? "Найти соседей по смыслу" : "ID раздела отсутствует. Обновите воркер и повторите поиск."} aria-expanded={similarFor === index} onclick={() => similarFor = similarFor === index ? null : index}>Похожие разделы</button>
+            <button class="ghost sm" disabled={!hit.chunk_id || !project || !!wtName} title={wtName ? wtOnly : hit.chunk_id ? "Найти разделы, близкие по смыслу" : "ID раздела отсутствует. Обновите воркер и повторите поиск."} aria-expanded={similarFor === index} onclick={() => similarFor = similarFor === index ? null : index}>Похожие разделы</button>
           </div>
           {#if similarFor === index && project && hit.chunk_id}
-            {#key project + ":" + hit.chunk_id}<SimilarSections {project} sourceId={hit.chunk_id} modules={app.project?.modules ?? []} onopen={(neighbor) => { if (app.current === project) void app.openDocument(neighbor); }} onrefresh={() => { similarFor = null; void app.search(); }} />{/key}
+            {#key project + ":" + hit.chunk_id}<SimilarSections {project} sourceId={hit.chunk_id} modules={app.project?.modules ?? []} onopen={(neighbor) => { if (app.current === project) void app.openDocument({ ...neighbor, fromSearch: true }); }} onrefresh={() => { similarFor = null; void app.search(); }} />{/key}
           {/if}
         </div>
       {/if}

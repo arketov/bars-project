@@ -55,6 +55,8 @@ describe("подписи аудитов", () => {
     expect(stateNote(audit({ state: "failed", error: "диск недоступен" }), status)).toBe("диск недоступен");
     expect(stateNote(audit({ state: "partial", error: "Идёт индексация" }), status)).toBe("Идёт индексация");
     expect(stateNote(audit({ kind: "duplicates", state: "complete" }), { reindex_required: true, indexing: false })).toContain("переиндексации");
+    expect(stateNote(audit({ kind: "duplicates", state: "never" }), { reindex_required: true, indexing: false })).not.toContain("прежний результат");
+    expect(stateNote(audit({ kind: "duplicates", state: "complete", result_run_id: 1 }), { reindex_required: true, indexing: false })).toContain("прежний результат");
     expect(stateNote(audit({ kind: "duplicates", state: "complete" }), { reindex_required: false, indexing: true })).toContain("Идёт индексация");
     expect(stateNote(audit({ kind: "broken_links", state: "complete" }), { reindex_required: true, indexing: true })).toBe("");
   });

@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { app } from "./app.svelte";
   import Banner from "./Banner.svelte";
-  import { documents, moduleLabel, plural, singleLine } from "./format";
+  import { documents, modelName, moduleLabel, plural, singleLine, sourceName } from "./format";
   import Icon from "./Icon.svelte";
   import ResultCard from "./ResultCard.svelte";
   import SearchError from "./SearchError.svelte";
   import { decimal } from "./format";
-  import { touchedModules, searchScope } from "./tree";
+  import { touchedModules } from "./tree";
   import { graphScope } from "./graph-scope.svelte";
   import { dropToken, groupHits, hasOperators, markerFor, parseQuery, sectionsWord, withoutOperators } from "./search-results";
 
@@ -26,13 +27,15 @@
   let field = $state<HTMLTextAreaElement | null>(null);
   let mirror = $state<HTMLDivElement | null>(null);
   let helpOpen = $state(false);
+  let helpButton = $state<HTMLButtonElement | null>(null);
+  let markedNote = $state<HTMLElement | null>(null);
   /** Область, пришедшая из графа («Искать в подграфе»): над поиском видна, пока галочки дерева не тронуты вручную. */
   const fromGraph = $derived(graphScope.active);
   /** Выдача на экране считана в другой области, чем действует сейчас. */
   const staleScope = $derived.by(() => {
     const shown = app.displayed;
-    if (!fromGraph || !shown) return false;
-    const now = searchScope(app.tree, app.selected);
+    if (!shown) return false;
+    const now = app.scope;
     return JSON.stringify({ modules: shown.modules, files: shown.files }) !== JSON.stringify({ modules: now.modules, files: now.files });
   });
   $effect(() => {
@@ -49,11 +52,44 @@
   }
 
   function onKey(event: KeyboardEvent) {
-    if (event.key === "Escape" && helpOpen) { helpOpen = false; return; }
+    // preventDefault: Escape закрывает только таблицу, а не глобальный поиск под ней.
+    if (event.key === "Escape" && helpOpen) { event.preventDefault(); helpOpen = false; return; }
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     if (!event.isComposing && app.query.trim()) void app.search();
   }
+
+  function onHelpKey(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !helpOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    helpOpen = false;
+    helpButton?.focus();
+  }
+
+  // Нажатые «Отменить» и «Повторить» исчезают вместе со своим состоянием: фокус уходит в поле запроса.
+  function cancel() {
+    app.cancelSearch();
+    field?.focus();
+  }
+  function retry() {
+    field?.focus();
+    void app.search();
+  }
+  async function markMissing() {
+    await app.markMissing();
+    await tick();
+    // Переводим фокус на отметку, только если он пропал вместе с кнопкой, а не ушёл в другое место.
+    if (document.activeElement === document.body) markedNote?.focus();
+  }
+
+  /** Имена моделей для баннера переиндексации; одинаковые имена различаются источником. */
+  const models = $derived.by(() => {
+    const index = app.status?.model.index, settings = app.status?.model.settings;
+    const same = modelName(index) === modelName(settings) && index !== settings;
+    const name = (fingerprint: string | null | undefined) => modelName(fingerprint) + (same ? ` (${sourceName(fingerprint)})` : "");
+    return { index: name(index), settings: name(settings) };
+  });
 
   function onInput(event: Event) {
     const input = event.currentTarget as HTMLTextAreaElement;
@@ -116,17 +152,18 @@
             rows="1"
             wrap="off"
             spellcheck="false"
-            placeholder={'Спросите словами или уточните: "точная фраза", -слово, папка:инструкции'}
+            placeholder="Спросите словами"
             bind:value={app.query}
             onkeydown={onKey}
             oninput={onInput}
             onscroll={syncScroll}
           ></textarea>
         </div>
-        <span class="help">
-          <button class="ghost sm iconbtn" aria-label="Как уточнить запрос" title="Как уточнить запрос" aria-expanded={helpOpen} onclick={() => (helpOpen = !helpOpen)}>?</button>
+        <!-- svelte-ignore a11y_no_static_element_interactions: Escape с «?» и из таблицы. -->
+        <span class="help" onkeydown={onHelpKey}>
+          <button bind:this={helpButton} class="ghost sm iconbtn" aria-label="Как уточнить запрос" title="Как уточнить запрос" aria-expanded={helpOpen} onclick={() => (helpOpen = !helpOpen)}>?</button>
           {#if helpOpen}
-            <div class="pop" role="dialog" aria-label="Как уточнить запрос">
+            <div class="pop" role="dialog" aria-label="Как уточнить запрос" tabindex="-1">
               <b>Уточнить запрос</b>
               <table><tbody>
                 <tr><td><code>"возврат средств"</code></td><td>слова именно в таком порядке; в выдаче только разделы с этой фразой</td></tr>
@@ -178,7 +215,7 @@
 
   <div class="results" bind:this={graphScope.scrollHost}>
     <div class="wrap">
-      {#if staleScope}<p class="muted hint" role="status">Выдача ниже относится к прежней области. Нажмите «Найти», чтобы искать в области из графа.</p>{/if}
+      {#if staleScope}<p class="muted hint" role="status">Выдача ниже относится к прежней области. Нажмите «Найти», чтобы искать в {fromGraph ? "области из графа" : "новой"}.</p>{/if}
       {#if app.searchUnsaved.length}
         <div role="alert" class="save-warning">
           {#each app.searchUnsaved as item}<p>Не записано: <button class="link" onclick={() => app.openSearchUnsaved(item.path)}>{item.path}</button> — {item.reason}{item.reason.endsWith(".") ? "" : "."} Результаты по записанной версии.</p>{/each}
@@ -188,7 +225,7 @@
         <Banner
           kind="warn"
           title="Проект {project.name} нужно переиндексировать"
-          text="Индекс построен моделью {app.status?.model.index ?? '—'}, а в настройках — {app.status?.model.settings ?? '—'}. Поиск ждёт переиндексации."
+          text="Индекс построен моделью {models.index}, а в настройках выбрана {models.settings}. Поиск ждёт переиндексации."
         >
           <button class="btn sm" onclick={() => (app.consentOpen = true)}>Переиндексировать…</button>
         </Banner>
@@ -208,7 +245,7 @@
           <p class="muted searching">
             <span role="status">Ищем…</span>
             {#if app.searchSeconds >= 2}<span aria-hidden="true">{app.searchSeconds} с</span>{/if}
-            <button class="ghost sm" title="Поиск прекратится. Уже начатый шаг модели может довершиться в фоне." onclick={() => app.cancelSearch()}>Отменить</button>
+            <button class="ghost sm" title="Поиск прекратится. Уже начатый шаг модели может довершиться в фоне." onclick={cancel}>Отменить</button>
           </p>
           {#if app.waitingModel}
             <Banner
@@ -223,7 +260,7 @@
         {:else if app.searchError}
           <SearchError error={app.searchError} />
         {:else if app.searchCancelled}
-          <p class="start muted" role="status">Поиск отменён</p>
+          <p class="start muted"><span role="status">Поиск отменён</span> <button class="ghost sm" disabled={!app.query.trim()} onclick={retry}>Повторить</button></p>
         {:else if results}
           {#if results.semantic_error}
             <Banner
@@ -238,9 +275,10 @@
             <Banner
               kind="warn"
               title="Оценка моделью не выполнена — порядок по близости"
-              text="{results.rerank_error}."
+              text="Результаты отсортированы по близости по смыслу, порог для них другой. Причина: {results.rerank_error.replace(/\.$/, '')}."
             >
               <button class="ghost sm" onclick={() => app.search()}>Повторить оценку моделью</button>
+              <button class="ghost sm" onclick={() => app.openSettings("models")}>Открыть настройки</button>
             </Banner>
           {/if}
           {#if results.applied.scope?.worktree?.note}
@@ -255,9 +293,9 @@
               {#if app.displayed}
                 <span class="missing">
                   {#if app.markedRequest === app.displayed.requestId}
-                    <span class="marked" role="status"><Icon name="check" size={12} width={2.4} />Добавлено в «Новые темы»</span>
+                    <span class="marked" role="status" tabindex="-1" bind:this={markedNote}><Icon name="check" size={12} width={2.4} />Добавлено в «Новые темы»</span>
                   {:else}
-                    <button class="link" title="Ответа в этих фрагментах нет: запомнить вопрос в «Новых темах»" onclick={() => app.markMissing()}>Не хватило знаний</button>
+                    <button class="link" title="Ответа в этих фрагментах нет: запомнить вопрос в «Новых темах»" onclick={markMissing}>Не хватило знаний</button>
                   {/if}
                 </span>
               {/if}
@@ -331,7 +369,7 @@
   .chip.exclude { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
   .chip.phrase { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
   .chip.path { background: var(--good-soft); color: var(--good-text); border-color: transparent; }
-  .chip button { border: 0; background: none; padding: 0; color: inherit; line-height: 1; font-size: var(--fs-md); }
+  .chip button { border: 0; background: none; padding: 0; color: inherit; line-height: 1; font-size: var(--fs-md); min-width: 20px; min-height: 20px; margin: -4px -5px -4px -4px; }
   .help { position: relative; }
   .iconbtn { width: 28px; height: 28px; border-radius: 50%; padding: 0; font-weight: 700; }
   .pop { position: absolute; right: 0; top: calc(100% + 8px); width: 420px; max-width: calc(100vw - 40px); background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0,0,0,.2); padding: 12px 14px; z-index: 30; font-size: var(--fs-base); color: var(--text); text-align: left; }
@@ -347,6 +385,9 @@
   .graph-scope .link { margin-left: auto; }
   .results { flex: 1; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 4px 2px 60px; min-height: 0; }
   .wrap { max-width: 640px; margin: 0 auto; }
+  /* Две кнопки баннера переносятся под текст, а не сжимают его в узкий столбец. */
+  .wrap :global(.banner) { flex-wrap: wrap; }
+  .wrap :global(.banner .bt) { flex-basis: 260px; }
   .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 16px 2px 8px; color: var(--muted); font-size: var(--fs-base); }
   .summary b { color: var(--text); font-size: var(--fs-base); }
   .tech { font-family: var(--mono); font-size: var(--fs-sm); color: var(--faint); }
