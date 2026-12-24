@@ -30,6 +30,10 @@ it.each(["ollama", "lmstudio"] as const)("selects %s for rerank without reindexi
   expect(settings.draft.embed).toEqual(output.settings.embed);
   expect(settings.willReindex).toBe(false);
   expect(settings.errors["rerank.model"]).toBeTruthy();
+  // Предупреждение о качестве стоит под полем модели: набор имени поле не двигает.
+  const warning = document.querySelector(".unverified")!;
+  const input = warning.parentElement!.querySelector("input")!;
+  expect(input.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   settings.draft.rerank.model = "Qwen3-Reranker-0.6B";
   flushSync();
   expect(settings.errors).toEqual({});

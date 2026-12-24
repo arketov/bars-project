@@ -72,6 +72,22 @@ describe("Статистика MCP", () => {
     const h = show(); await change(h, "Инструмент", "bars_read"); resolve(historyPage([attempt(1)])); await settle();
     expect(h.querySelector(".call-row")?.textContent).toContain("bars_read"); expect(h.querySelectorAll(".call-row")).toHaveLength(1);
   });
+  it("обновление и смена фильтра держат прежние записи до ответа; ошибка их не стирает", async () => {
+    read.mockResolvedValueOnce(historyPage()); const h = show(); await settle();
+    let fail!: (reason: string) => void; read.mockReturnValueOnce(new Promise((_, reject) => fail = reject));
+    button(h, "Обновить").click(); flushSync();
+    expect(h.querySelectorAll(".call-row")).toHaveLength(1); expect(h.querySelector(".summary.stale")).toBeNull();
+    read.mockReturnValueOnce(new Promise(() => {}));
+    await change(h, "Инструмент", "bars_read");
+    fail("поздний отказ"); await settle();
+    expect(h.textContent).not.toContain("поздний отказ");
+    read.mockReturnValueOnce(new Promise((_, reject) => fail = reject));
+    await change(h, "Исход", "error");
+    expect(h.querySelectorAll(".call-row")).toHaveLength(1); expect(h.querySelector(".call-list.stale")).not.toBeNull(); expect(h.textContent).toContain("Пока показано по прежним фильтрам");
+    h.querySelector<HTMLButtonElement>(".call-row")!.click(); flushSync(); expect(h.querySelector('[aria-label="Подробности вызова"]')).toBeNull();
+    fail("SQLite"); await settle();
+    expect(h.querySelectorAll(".call-row")).toHaveLength(1); expect(h.textContent).toContain("показаны прежние записи"); expect(h.textContent).toContain("Показано по прежним фильтрам");
+  });
   it("пагинация большого списка: курсор и сводка сервера, без полной загрузки и дублей", async () => {
     const cursor = { started: 5, id: 51, ceiling: 10000, generation: 0, from: 1, to: 100, filter_key: "scope" };
     const first = historyPage(Array.from({ length: 50 }, (_, i) => attempt(10000-i)), { next: cursor }); first.summary.calls = 10000;

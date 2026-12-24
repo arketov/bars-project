@@ -163,14 +163,14 @@
   /** «Найти в документе»: в рендере редактора нет, поэтому сначала показывается исходный текст. */
   async function findInDocument() {
     if (!doc || doc.missing) return;
-    if (!source) { source = true; await tick(); }
+    if (!source) { setSource(true); await tick(); }
     editor?.openSearch();
   }
   /** «Исходный текст / рендер»: кнопка с глазом и команда; правки при переключении записываются. */
   async function togglePreview() {
     // Редактор и рендер сменяют друг друга в DOM: без возврата фокуса следующая клавиша ушла бы мимо документа.
     const focused = section.contains(document.activeElement);
-    source = !source;
+    setSource(!source);
     void buffer?.save();
     await tick();
     if (focused && !section.contains(document.activeElement)) section.focus({ preventScroll: true });
@@ -178,7 +178,7 @@
   /** «Сохранить сейчас»: после ошибки записи — повтор. */
   function saveNow() { return buffer?.status === "error" ? buffer.retry() : buffer?.save(); }
   /** Шпаргалка относится к исходному тексту: из рендера сначала показывается он. */
-  function toggleCheat() { cheat = !(source && cheat); source = true; }
+  function toggleCheat() { cheat = !(source && cheat); setSource(true); }
   const ready = () => doc && !doc.missing ? undefined : "Документ ещё не открыт";
   const saveReason = () => !buffer ? "Документ ещё не открыт"
     : buffer.status === "readonly" ? "Только чтение"
@@ -202,11 +202,43 @@
     event.preventDefault();
     void command.run();
   }
+  /** Первая видимая строка до смены режима: после неё показывается то же место; 0 — режим не менялся. */
+  let carriedLine = 0;
+  function setSource(next: boolean) {
+    if (next === source) return;
+    carriedLine = source ? editor?.topLine() ?? 0 : renderedTopLine();
+    source = next;
+  }
+  // Рендер знает строки исходника только у блоков верхнего уровня: внутри блока место считается по доле высоты.
+  const renderedBlocks = () => [...body?.querySelectorAll<HTMLElement>(".md [data-line]") ?? []];
+  const blockLines = (block: HTMLElement) => ({ first: Number(block.dataset.line), count: Number(block.dataset.end) - Number(block.dataset.line) + 1 });
+  function renderedTopLine(): number {
+    if (!body || body.scrollTop <= 0) return 1;
+    // Тот же запас, что в редакторе: хвост блока или строки первым не считается.
+    const top = body.getBoundingClientRect().top + 4;
+    const blocks = renderedBlocks();
+    for (const block of blocks) {
+      const rect = block.getBoundingClientRect();
+      if (rect.bottom <= top) continue;
+      const { first, count } = blockLines(block);
+      const share = rect.height > 0 ? Math.max(0, top - rect.top) / rect.height : 0;
+      return first + Math.min(count - 1, Math.floor(share * count));
+    }
+    return Number(blocks.at(-1)?.dataset.end ?? 1);
+  }
+  function showAtTop(line: number) {
+    if (source) { editor?.showAtTop(line); return; }
+    if (!body) return;
+    const block = renderedBlocks().reverse().find(item => blockLines(item).first <= line);
+    if (!block || line <= 1) { body.scrollTop = 0; return; }
+    const { first, count } = blockLines(block), rect = block.getBoundingClientRect();
+    body.scrollTop += rect.top - body.getBoundingClientRect().top + rect.height * Math.min(1, (line - first) / count);
+  }
   /** Переход из рендера ждёт редактор: его выполняет прокрутка после смены режима вместо прокрутки к отрывку. */
   let pendingHeading = 0;
   function goToHeading(line: number) {
     if (source) editor?.jumpToLine(line);
-    else { pendingHeading = line; source = true; }
+    else { pendingHeading = line; setSource(true); }
   }
   /** Команды строки структуры (меню и список действий): переход и ссылка `[[Документ#Заголовок]]`. */
   const headingCommands = (heading: { line: number; label: string }) => ({
@@ -222,11 +254,14 @@
   });
   // «Открыть раздел» из выдачи: слова запроса подсвечиваются в отрисованном разделе (в исходнике подсвечиваются строки).
   $effect(() => { void html; const terms = hit.terms; if (terms) void tick().then(() => { const section = body?.querySelector("#hit"); if (section) markTerms(section, terms); }); });
-  // Прокрутка к отрывку при открытии, смене режима и нового отрывка; правки текста её не двигают.
+  // Прокрутка к отрывку при открытии и новом отрывке, при смене режима — к прежнему месту; правки текста её не двигают.
   $effect(() => {
     void source; void hit.first_line; void doc;
     void tick().then(() => {
+      const carried = carriedLine;
+      carriedLine = 0;
       if (source && pendingHeading) { editor?.jumpToLine(pendingHeading); pendingHeading = 0; }
+      else if (carried) showAtTop(carried);
       else scroll(hit.first_line);
     });
   });

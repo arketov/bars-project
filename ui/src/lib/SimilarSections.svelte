@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { call } from "./api";
   import { BarsError, type ModuleInfo, type SearchHit, type SimilarOutput } from "./types";
   import { decimal, moduleLabel } from "./format";
@@ -12,9 +13,19 @@
   let limit = $state<number | undefined>(undefined), threshold = $state<number | undefined>(0);
   let reply = $state<SimilarOutput | null>(null), busy = $state(false), error = $state("");
   let stale = $state(false), retry = $state(0);
+  let section: HTMLElement;
   const validLimit = $derived(limit === undefined || (Number.isInteger(limit) && limit > 0 && limit <= 4294967295));
   const validThreshold = $derived(threshold !== undefined && Number.isFinite(threshold) && threshold >= 0 && threshold <= 1);
   const visible = $derived(reply?.results.filter(hit => validThreshold && hit.score >= threshold!) ?? []);
+
+  /** Смена источника заменяет список вместе с нажатой кнопкой: фокус переходит на блок, и его начало остаётся на виду. */
+  async function follow(id: string | null) {
+    neighbor = id;
+    await tick();
+    section.focus({ preventScroll: true });
+    // "nearest": видимое начало блока не прокручивается.
+    section.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
 
   $effect(() => {
     const root = project, id = neighbor ?? sourceId, scope = [...chosen], count = limit;
@@ -34,7 +45,7 @@
   });
 </script>
 
-<section class="similar" aria-label="Похожие разделы">
+<section bind:this={section} class="similar" aria-label="Похожие разделы" tabindex="-1">
   <p class="note">Разделы, близкие по смыслу (это не обязательно повторы). Где искали: {chosen.length ? chosen.map(moduleLabel).join(", ") : "весь проект"}.</p>
   <details><summary>Где искать похожие</summary>
     {#each modules as module}<label><input type="checkbox" value={module.name} bind:group={chosen} />{moduleLabel(module.name)}</label>{/each}
@@ -43,7 +54,7 @@
   <div class="controls">
     <label>Сколько показать <input aria-label="Сколько показать похожих разделов" type="number" min="1" step="1" placeholder="Из настроек" bind:value={limit} /></label>
     <label>Близость не ниже <input aria-label="Близость не ниже для похожих разделов" type="number" min="0" max="1" step="0.01" bind:value={threshold} /></label>
-    {#if neighbor}<button onclick={() => neighbor = null}>К исходному отрывку</button>{/if}
+    {#if neighbor}<button onclick={() => follow(null)}>К исходному отрывку</button>{/if}
   </div>
   {#if !validLimit}<p role="alert">«Сколько показать» — целое число от 1 до 4294967295.</p>{/if}
   {#if !validThreshold}<p role="alert">«Близость не ниже» — число от 0 до 1.</p>{/if}
@@ -65,7 +76,7 @@
         <small>{hit.path}:{hit.first_line}–{hit.last_line} · {moduleLabel(hit.module)} · оценка по близости {decimal(hit.score)}</small>
         <div class="text">{@html renderChunk(hit.text)}</div>
         <button onclick={() => onopen(hit)}>Открыть раздел</button>
-        {#if hit.chunk_id}<button onclick={() => neighbor = hit.chunk_id!}>Похожие разделы</button>{/if}
+        {#if hit.chunk_id}<button onclick={() => follow(hit.chunk_id!)}>Похожие разделы</button>{/if}
       </article>
     {/each}
   {/if}

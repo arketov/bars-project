@@ -34,9 +34,6 @@
 </div>
 {#if kind === "rerank" && (cfg.source === "ollama" || cfg.source === "lmstudio")}
   <p>Выберите установленную генеративную Qwen3-Reranker и её точное имя на сервере. bars оценивает yes/no; модель только для rank-pooling не подходит. GPU и выгрузкой управляет сервер.</p>
-  {#if !cfg.model.toLowerCase().includes("qwen3-reranker")}
-    <p class="err">Качество не проверено: основная модель — Qwen3-Reranker. Оценки других моделей могут быть почти бинарными.</p>
-  {/if}
   {#if cfg.source === "lmstudio"}<p>Для Qwen3-Reranker настройте шаблон сервера с пустым блоком think перед ответом; отключите штраф повторов. Сервер может менять шаблон и обрезать контекст: проверяйте его журнал.</p>{/if}
 {:else if cfg.source === "ollama"}
   <p>Модель должна быть установлена в Ollama. Видеокартой и выгрузкой управляет Ollama; rerank выберите отдельно. После замены весов под прежним именем нужна полная переиндексация.</p>
@@ -54,6 +51,10 @@
     <input class="inp mono" bind:value={cfg.model} />
     {#if errors[`${kind}.model`]}<small class="err">{errors[`${kind}.model`]}</small>{/if}
   </div>
+  <!-- Меняется по мере ввода имени: отдельной строкой сетки под полем, чтобы поле и подпись не двигались. -->
+  {#if kind === "rerank" && (cfg.source === "ollama" || cfg.source === "lmstudio") && !cfg.model.toLowerCase().includes("qwen3-reranker")}
+    <p class="err unverified">Качество не проверено: основная модель — Qwen3-Reranker. Оценки других моделей могут быть почти бинарными.</p>
+  {/if}
 </div>
 {#if cfg.source === "remote" || cfg.source === "tei" || cfg.source === "lmstudio"}
   <div class="field">
@@ -89,4 +90,5 @@
   .lbl code { font: var(--fs-sm) var(--mono); color: var(--faint); }
   .keyrow { display: flex; gap: 8px; padding: 4px 0 10px; }
   .err { display: block; color: var(--bad); font-size: var(--fs-sm); margin-top: 3px; }
+  .unverified { grid-column: 1 / -1; margin: 0; }
 </style>

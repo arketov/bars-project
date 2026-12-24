@@ -58,6 +58,19 @@ describe("Логи", () => {
     expect(press("Открыть папку логов").disabled).toBe(false);
   });
 
+  it("keeps the previous rows until the answer and names their level after a failure", async () => {
+    let fail!: (reason: Error) => void;
+    read.mockResolvedValueOnce(rows()).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const host = show(); await settle();
+    const select = host.querySelector("select")!;
+    select.value = "error"; select.dispatchEvent(new Event("change", { bubbles: true })); flushSync();
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.querySelector("ol")!.getAttribute("aria-busy")).toBe("true");
+    fail(new Error("Нет доступа")); await settle();
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.textContent).toContain("Показаны прежние записи уровня «Информация и выше»");
+  });
+
   it("ignores late response from a previous filter", async () => {
     let finish!: (value: LogSnapshot) => void;
     read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ ...empty(), total: 3 });

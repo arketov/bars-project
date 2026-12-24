@@ -39,6 +39,16 @@ it("continues from a neighbor and returns to the original source", async () => {
   expect(rpc.mock.lastCall?.[1].chunk_id).toBe("near");
   click("К исходному отрывку"); await settle(); expect(rpc.mock.lastCall?.[1].chunk_id).toBe("source");
 });
+it("после перехода к соседу фокус на блоке, его начало прокручивается в вид только при нужде", async () => {
+  show(); await settle();
+  const section = host.querySelector<HTMLElement>(".similar")!;
+  const scroll = vi.fn(); section.scrollIntoView = scroll;
+  for (const name of ["Похожие разделы", "К исходному отрывку"]) {
+    scroll.mockClear(); click(name); await settle();
+    expect(document.activeElement).toBe(section);
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest", behavior: "instant" });
+  }
+});
 it("changes candidate modules without borrowing the main search file scope", async () => {
   show(); await settle();
   host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); flushSync(); await settle();

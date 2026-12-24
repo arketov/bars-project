@@ -231,30 +231,23 @@
         </Banner>
         <p class="muted hint">Вместо переиндексации можно вернуть прежнюю модель в настройках — индекс снова подойдёт.</p>
       {:else}
-        {#if updating && project}
-          <Banner
-            kind="acc"
-            title="Идёт обновление индекса · ждут {app.waitingOf(project.path)} {plural(app.waitingOf(project.path), ['документ', 'документа', 'документов'])}"
-            text="Поиск работает по тому, что уже проиндексировано; правки последних минут могут в выдаче не появиться."
-          >
-            {#if percent !== null}<span class="muted mini">{percent} %</span>{/if}
-            <button class="ghost sm" onclick={() => app.openIndexing()}>Подробнее</button>
-          </Banner>
-        {/if}
         {#if app.searching}
           <p class="muted searching">
             <span role="status">Ищем…</span>
             {#if app.searchSeconds >= 2}<span aria-hidden="true">{app.searchSeconds} с</span>{/if}
             <button class="ghost sm" title="Поиск прекратится. Уже начатый шаг модели может довершиться в фоне." onclick={cancel}>Отменить</button>
           </p>
-          {#if app.waitingModel}
-            <Banner
-              kind="acc"
-              title="Загружается модель поиска"
-              text="Поиск подождёт её — обычно несколько секунд, самое долгое — 20. Если не дождётся, найдёт по словам и скажет об этом."
-            >
-              <button class="ghost sm" onclick={() => app.searchWords()}>Искать по словам сейчас</button>
-            </Banner>
+          {#if app.waitingModel || app.waitedModel}
+            <!-- Модель загрузилась, а поиск ещё идёт: баннер скрыт, но место держит, и заглушки не прыгают. -->
+            <div class="model-wait" class:loaded={!app.waitingModel}>
+              <Banner
+                kind="acc"
+                title="Загружается модель поиска"
+                text="Поиск подождёт её — обычно несколько секунд, самое долгое — 20. Если не дождётся, найдёт по словам и скажет об этом."
+              >
+                <button class="ghost sm" onclick={() => app.searchWords()}>Искать по словам сейчас</button>
+              </Banner>
+            </div>
             <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
           {/if}
         {:else if app.searchError}
@@ -341,6 +334,22 @@
       {/if}
     </div>
   </div>
+
+  <!-- Полоса приходит и уходит сама, поэтому стоит под прокручиваемой выдачей: читаемый текст не сдвигается. -->
+  {#if updating && project}
+    <div class="index-note">
+      <div class="wrap">
+        <Banner
+          kind="acc"
+          title="Идёт обновление индекса · ждут {app.waitingOf(project.path)} {plural(app.waitingOf(project.path), ['документ', 'документа', 'документов'])}"
+          text="Поиск работает по тому, что уже проиндексировано; правки последних минут могут в выдаче не появиться."
+        >
+          {#if percent !== null}<span class="muted mini">{percent} %</span>{/if}
+          <button class="ghost sm" onclick={() => app.openIndexing()}>Подробнее</button>
+        </Banner>
+      </div>
+    </div>
+  {/if}
 </main>
 
 <style>
@@ -388,6 +397,11 @@
   /* Две кнопки баннера переносятся под текст, а не сжимают его в узкий столбец. */
   .wrap :global(.banner) { flex-wrap: wrap; }
   .wrap :global(.banner .bt) { flex-basis: 260px; }
+  .model-wait.loaded { visibility: hidden; }
+  .index-note { padding: 6px 12px; }
+  .index-note :global(.banner) { margin-bottom: 0; }
+  /* Пустой глобальный поиск прячет выдачу — полоса прячется вместе с ней. */
+  :global(dialog:not(.completed) .search-host) .index-note { display: none; }
   .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 16px 2px 8px; color: var(--muted); font-size: var(--fs-base); }
   .summary b { color: var(--text); font-size: var(--fs-base); }
   .tech { font-family: var(--mono); font-size: var(--fs-sm); color: var(--faint); }

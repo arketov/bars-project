@@ -207,13 +207,6 @@
               {/each}
             </div>
             {#if draft.embed.source === "builtin"}
-              {#if draft.embed.model === "BAAI/bge-m3" && draft.embed.accelerator === "auto" && settings.models?.runtime?.embed.actual === "directml" && settings.models?.embed.some(model => model.id === "BAAI/bge-m3:fp16")}
-                <div class="note info">
-                  <Icon name="info" size={16} />
-                  <span>Для bge-m3 доступен FP16 с меньшим расходом памяти. Только Windows/DirectML; потребуется переиндексация после вашего согласия.</span>
-                  <button class="ghost" onclick={() => selectEmbedModel("BAAI/bge-m3:fp16")}>Выбрать FP16</button>
-                </div>
-              {/if}
               {#each settings.models?.embed ?? [] as model (model.id)}
                 <div
                   class="model"
@@ -245,6 +238,14 @@
                 </div>
               {/each}
               <div class="note info"><Icon name="info" size={16} /><span>Модели скачиваются в <span class="mono">{settings.models?.models_dir ?? "~/.bars/models"}</span>. Не скачанная модель скачается и сама при первом использовании.</span></div>
+              <!-- Подсказка появляется от выбора карточки, поэтому стоит под списком и карточки не сдвигает. -->
+              {#if draft.embed.model === "BAAI/bge-m3" && draft.embed.accelerator === "auto" && settings.models?.runtime?.embed.actual === "directml" && settings.models?.embed.some(model => model.id === "BAAI/bge-m3:fp16")}
+                <div class="note info">
+                  <Icon name="info" size={16} />
+                  <span>Для bge-m3 доступен FP16 с меньшим расходом памяти. Только Windows/DirectML; потребуется переиндексация после вашего согласия.</span>
+                  <button class="ghost" onclick={() => selectEmbedModel("BAAI/bge-m3:fp16")}>Выбрать FP16</button>
+                </div>
+              {/if}
             {:else}
               <ProviderFields bind:cfg={draft.embed} kind="embed" />
             {/if}

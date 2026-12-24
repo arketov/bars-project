@@ -16,6 +16,10 @@
   let diagnostics = $state<HistoryDiagnostics | null>(null), diagnosticsError = $state("");
   let legacy = $state<McpStatistic[] | null>(null), legacyError = $state(""), legacyBusy = $state(false);
   let confirmClear = $state(false);
+  // Фильтры последнего запроса и фильтры показанной страницы: пока они различаются, страница помечена прежней.
+  let wantedKey = $state(""), shownKey = $state(""), loadingMore = $state(false);
+  const stale = $derived(page !== null && wantedKey !== shownKey);
+  const filterKey = () => JSON.stringify([period, noProject ? "" : project, noProject, session, tool, outcome]);
   let detailsHeading = $state<HTMLHeadingElement>(), clearButton = $state<HTMLButtonElement>(), cancelButton = $state<HTMLButtonElement>();
   let generation = 0, selectionVersion = 0;
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -24,7 +28,7 @@
   let optionsVersion = 0, optionsTimer: ReturnType<typeof setTimeout>;
   const tools = ["bars_search", "bars_read", "bars_status", "bars_audit", "bars_rag_search", "bars_outline", "bars_get_similar", "bars_projects", "bars_reindex", "bars_relations", "bars_paths", "bars_impact", "bars_context", "bars_explore", "bars_graph"];
   const activeFilters = $derived(period !== "day" || project !== "" || noProject || session !== "" || tool !== "" || outcome !== "");
-  const diag = $derived(page ?? diagnostics);
+  const diag = $derived(error && diagnostics ? diagnostics : page ?? diagnostics);
   function hints(records: Attempt[]) {
     projectHints = [...new Set([...projectHints, ...records.map(a => a.project).filter(Boolean)])].slice(-200);
     sessionHints = [...new Set([...sessionHints, ...records.map(a => a.session)])].slice(-200);
@@ -49,18 +53,20 @@
     const oldSelection = resetSelection ? null : selected;
     const oldSelectionVersion = selectionVersion;
     if (resetSelection) selected = null;
-    error = ""; note = ""; busy = true;
+    error = ""; note = ""; busy = true; loadingMore = more;
+    let key = more ? shownKey : filterKey();
+    if (!more) wantedKey = key;
     const nextFilter: HistoryFilter = more ? { ...filter, cursor: page?.next ?? undefined } : {
       ...periodBounds(period), ...(noProject ? { project: "" } : project ? { project } : {}),
       ...(session ? { session } : {}), ...(tool ? { tool } : {}), ...(outcome ? { outcome } : {}), limit: 50,
     };
-    if (!more) { page = null; updated = null; selected = null; filter = nextFilter; }
     try {
       if (checkSession && nextFilter.session) {
         const compatible = await loadHistory({ from: nextFilter.from, to: nextFilter.to, project: nextFilter.project, session: nextFilter.session, limit: 1 });
         if (version !== generation) return;
         if (!compatible.summary.calls) {
           session = ""; delete nextFilter.session;
+          wantedKey = key = filterKey();
           note = "Сессия сброшена: для выбранного проекта и периода вызовов этой сессии нет.";
         }
       }
@@ -69,26 +75,32 @@
       if (more && page) {
         const ids = new Set(page.records.map(a => a.id));
         page = { ...result, records: [...page.records, ...result.records.filter(a => !ids.has(a.id))] };
-      } else page = result;
+      } else { page = result; filter = nextFilter; shownKey = key; }
+      // Диагностика прежней ошибки не относится к новой странице.
+      diagnostics = null; diagnosticsError = "";
       hints(result.records); suggest(); updated = Math.floor(Date.now() / 1000);
       if (!more && oldSelection && oldSelectionVersion === selectionVersion) {
         const known = result.records.find(a => a.id === oldSelection.id);
-        const record = known ?? (await loadHistory({ ...nextFilter, id: oldSelection.id, limit: 1 })).records[0];
+        let record = known;
+        try { record ??= (await loadHistory({ ...nextFilter, id: oldSelection.id, limit: 1 })).records[0]; }
+        catch (e) {
+          if (version === generation) error = `Подробности выбранной записи не обновлены: ${message(e)}`;
+          return;
+        }
         if (version !== generation || oldSelectionVersion !== selectionVersion) return;
         selected = record ?? null;
         if (!record) note = "Выбранная запись удалена, устарела или больше не соответствует фильтрам.";
       }
     } catch (e) {
       if (version !== generation) return;
-      error = `История MCP не прочитана: ${message(e)}`;
-      if (!more) page = null;
+      error = `История MCP не прочитана: ${message(e)}${page ? " (показаны прежние записи)" : ""}`;
       try { const d = await loadDiagnostics(); if (version === generation) { diagnostics = d; diagnosticsError = ""; } }
       catch { if (version === generation) diagnosticsError = "Диагностика хранения также недоступна."; }
     } finally { if (version === generation) busy = false; }
   }
   function change(checkSession = false) { selectionVersion++; void load(false, checkSession, true); }
   function reset() { period = "day"; project = ""; noProject = false; session = ""; tool = ""; outcome = ""; change(); }
-  async function open(a: Attempt) { selectionVersion++; selected = a; await tick(); detailsHeading?.focus(); }
+  async function open(a: Attempt) { if (busy && stale) return; selectionVersion++; selected = a; await tick(); detailsHeading?.focus(); }
   async function close() {
     const id = selected?.id; selectionVersion++; selected = null; await tick();
     (document.getElementById(`mcp-call-${id}`) ?? document.getElementById("mcp-list-title"))?.focus();
@@ -99,7 +111,9 @@
     ++generation; busy = false; selectionVersion++; selected = null;
     try {
       await controlHistory(enabled, clear);
-      if (clear) { confirmClear = false; legacy = null; projectHints = []; sessionHints = []; }
+      // Подтверждённое сервером изменение не должно пережить неудачное перечитывание прежним видом.
+      if (clear) { confirmClear = false; legacy = null; projectHints = []; sessionHints = []; page = null; updated = null; }
+      else if (page && enabled !== undefined) page = { ...page, enabled };
       await load(false, false, true);
       await tick(); if (clear) clearButton?.focus();
     } catch (e) { error = `Изменение истории не сохранено: ${message(e)}`; }
@@ -132,26 +146,26 @@
   <div class="filter-extra"><label class="inline"><input type="checkbox" bind:checked={noProject} onchange={() => change(true)} disabled={managing} /> Без проекта</label><button class="ghost" onclick={reset} disabled={managing}>Сбросить фильтры</button><span class="muted small">Фильтр — точный путь или ID из подсказки. {optionsNote}</span></div>
   {#if note}<p role="status">{note}</p>{/if}
   {#if error}<div class="error" role="alert">{error} <button class="ghost" onclick={() => load()} disabled={busy || managing}>Повторить</button></div>{/if}
-  {#if busy}<p role="status">{page ? "Загрузка следующей страницы…" : "Загрузка истории…"}</p>{/if}
+  <p role="status" class="load-state">{busy ? stale ? "Обновление… Пока показано по прежним фильтрам." : loadingMore ? "Загрузка следующей страницы…" : page ? "Обновление истории…" : "Загрузка истории…" : stale ? "Показано по прежним фильтрам." : ""}</p>
   {#if diag && (diag.lost_events || diag.last_storage_error)}<p class="warning" role="status">История неполна: потеряно событий текущего процесса — {diag.lost_events}. Причина: {diag.last_storage_error === "writer_capacity_exceeded" ? "превышен лимит записи" : diag.last_storage_error ? "хранилище недоступно" : "не записана"}. Потери предыдущего запуска неизвестны.</p>{/if}
   {#if diagnosticsError && error}<p class="warning">{diagnosticsError}</p>{/if}
   {#if page}
     {#if !page.enabled}<p class="warning">Сбор выключен. Прежние записи доступны; новые вызовы не сохраняются.</p>{/if}
-    <section class="summary panel" aria-label="Сводка выборки">
+    <section class="summary panel" class:stale aria-label="Сводка выборки" aria-busy={busy}>
       <div><b>{page.summary.calls}</b><span>вызовов по фильтрам</span><small>{page.summary.success} успех · {page.summary.running} выполняется</small></div>
       <div><b>{page.summary.errors}</b><span>ошибок</span><small>{page.summary.unknown} исход неизвестен · {page.summary.empty_success} пустых успехов</small></div>
       <div><b>{page.summary.timed_calls ? duration(Math.round(page.summary.total_ms / page.summary.timed_calls)) : "Не записано"}</b><span>средняя длительность</span><small>по {page.summary.timed_calls} вызовам с известной длительностью</small></div>
     </section>
     <div class:has-detail={selected !== null} class="call-layout">
-      <section class="call-list panel" aria-label="Список вызовов" aria-busy={busy}>
+      <section class="call-list panel" class:stale aria-label="Список вызовов" aria-busy={busy}>
         <h2 id="mcp-list-title" tabindex="-1">Вызовы · {page.summary.calls}</h2>
-        {#if page.records.length === 0}<div class="empty" role="status">{activeFilters ? "Нет совпадений. Измените или сбросьте фильтры." : "Вызовов за последние 24 часа пока нет. Здесь появятся обращения MCP после начала сбора; проверьте также последние 7 дней."}</div>{/if}
+        {#if page.records.length === 0}<div class="empty" role="status">{stale ? "По прежним фильтрам записей не было." : activeFilters ? "Нет совпадений. Измените или сбросьте фильтры." : "Вызовов за последние 24 часа пока нет. Здесь появятся обращения MCP после начала сбора; проверьте также последние 7 дней."}</div>{/if}
         {#each page.records as a (a.id)}
-          <button id={`mcp-call-${a.id}`} class="call-row" data-menu-kind="row" data-menu-row="mcp" class:selected={selected?.id === a.id} aria-pressed={selected?.id === a.id} onclick={() => open(a)} use:commandAdapter={{ 'mcp.details': { run: () => open(a) } }}>
+          <button id={`mcp-call-${a.id}`} class="call-row" data-menu-kind="row" data-menu-row="mcp" class:selected={selected?.id === a.id} aria-pressed={selected?.id === a.id} aria-disabled={busy && stale} onclick={() => open(a)} use:commandAdapter={{ 'mcp.details': { run: () => open(a) } }}>
             <time>{localTime(a.started)}</time><span><strong>{a.tool}</strong><small>{a.project_name ?? (a.project || "Без проекта")}</small><small>{a.project}</small><span class:bad={a.outcome === "error"} class="status-label">{status(a)}</span></span><span class="metrics">{quantity(a)}<small>{duration(a.duration_ms)}</small></span>
           </button>
         {/each}
-        <footer><span>Показано {page.records.length} из {page.summary.calls}</span>{#if page.next}<button class="ghost" onclick={() => load(true)} disabled={busy || managing}>Ещё 50</button>{/if}</footer>
+        <footer><span>Показано {page.records.length} из {page.summary.calls}</span>{#if page.next}<button class="ghost" onclick={() => load(true)} disabled={busy || managing || stale}>Ещё 50</button>{/if}</footer>
       </section>
       {#if selected}
         <section class="call-detail panel" aria-label="Подробности вызова">
@@ -190,6 +204,7 @@
   .call-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; } .call-layout.has-detail { grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); } .call-list { overflow:hidden; } .call-list h2 { padding:14px 16px; border-bottom:1px solid var(--line); } .call-row { display:grid; width:100%; grid-template-columns:84px minmax(0,1fr) 100px; gap:10px; padding:12px 14px; text-align:left; border:0; border-bottom:1px solid var(--line); background:transparent; color:var(--text); } .call-row:hover { background:var(--panel-2); } .call-row.selected { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent); } .call-row strong { display:block; font:600 var(--fs-sm) var(--mono); overflow-wrap:anywhere; } time { font-size:var(--fs-xs); color:var(--muted); } .metrics { text-align:right; font-size:var(--fs-sm); } .status-label { font-size:var(--fs-sm); } footer { display:flex; justify-content:space-between; align-items:center; padding:12px; font-size:var(--fs-sm); gap:8px; }
   .call-detail { min-width:0; padding:16px; position:sticky; top:12px; } .call-detail header { align-items:center; } .call-detail header button { font-size:var(--fs-xs); } dl { display:grid; grid-template-columns:90px minmax(0,1fr); gap:6px; font-size:var(--fs-sm); } dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; } .result-box { padding:12px; background:var(--panel-2); border-radius:var(--r-md); overflow-wrap:anywhere; font-size:var(--fs-sm); } .params { width:100%; border-collapse:collapse; table-layout:fixed; font-size:var(--fs-xs); } th { font-weight:400; text-align:left; color:var(--muted); } td, th { padding:8px 4px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; vertical-align:top; } .params small { font-size:var(--fs-xs); margin-top:4px; } details { margin-top:18px; font-size:var(--fs-sm); } summary { cursor:pointer; color:var(--accent-text); } pre { padding:12px; background:var(--panel-2); border-radius:var(--r-md); white-space:pre-wrap; overflow-wrap:anywhere; font:var(--fs-xs)/1.6 var(--mono); }
   .error, .warning, .confirm { border:1px solid var(--line-2); background:var(--panel-2); padding:12px; border-radius:var(--r-md); overflow-wrap:anywhere; } .bad, .error { color:var(--bad); } .warning { color:var(--text); } .empty { padding:24px; color:var(--muted); } .legacy-row { padding:12px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; } .coverage { margin-top:20px; } button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, h2:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .load-state { min-height:1.5em; line-height:1.5; margin:0; font-size:var(--fs-sm); color:var(--muted); } .stale { opacity:.65; }
   @container(max-width:900px) { .filters { grid-template-columns:repeat(3,minmax(0,1fr)); } .call-layout.has-detail { grid-template-columns:minmax(0,1fr); } .has-detail .call-list { display:none; } .call-detail { position:static; } }
   @container(max-width:580px) { .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .summary>div { padding:12px; } .summary b { font-size:var(--fs-xl); } .call-row { grid-template-columns:66px minmax(0,1fr) 80px; padding:12px 10px; gap:6px; } }
 </style>

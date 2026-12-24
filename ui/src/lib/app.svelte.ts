@@ -140,6 +140,8 @@ class App {
   showScores = $state(readFlag(SCORES_KEY));
   /** Поиск идёт, а воркер грузит или скачивает модель: баннер с кнопкой «Искать по словам сейчас». */
   waitingModel = $state(false);
+  /** Идущий поиск уже ждал модель: заглушки карточек остаются до его конца. */
+  waitedModel = $state(false);
   /** Сколько секунд идёт текущий поиск. */
   searchSeconds = $state(0);
   /** Пользователь перестал ждать поиск: выдача говорит «Поиск отменён». */
@@ -791,7 +793,10 @@ class App {
       asking = true;
       try {
         const activity = await call<ActivityOutput>("activity");
-        if (searchId === this.#searchId && this.searching) this.waitingModel = !!activity.models_loading?.length;
+        if (searchId === this.#searchId && this.searching) {
+          this.waitingModel = !!activity.models_loading?.length;
+          this.waitedModel ||= this.waitingModel;
+        }
       } catch { /* остаётся прежний ответ; о связи с воркером скажет общий опрос */ }
       finally { asking = false; }
     };
@@ -806,6 +811,7 @@ class App {
     this.#searchTimers.forEach((timer) => clearTimeout(timer));
     this.#searchTimers = [];
     this.waitingModel = false;
+    this.waitedModel = false;
     this.searchSeconds = 0;
   }
 

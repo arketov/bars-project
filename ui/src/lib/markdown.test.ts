@@ -39,6 +39,13 @@ describe("renderDocument", () => {
     expect(html).not.toContain("title: Поиск");
   });
 
+  it("блоки несут номера своих строк в файле, в том числе внутри найденной секции", () => {
+    const html = renderDocument(DOC, { first: 9, last: 14 });
+    expect(html).toContain('<h1 data-line="5" data-end="5">');
+    expect(html).toContain('<h2 data-line="9" data-end="9">');
+    expect(html).toContain('<ul data-line="13" data-end="14">');
+  });
+
   it("без подсветки секции нет", () => {
     expect(renderDocument(DOC)).not.toContain("hit");
   });

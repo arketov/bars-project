@@ -103,7 +103,7 @@ export interface Highlight {
 }
 
 /**
- * Рисует документ блоками верхнего уровня. Блоки, чьи строки пересекаются с `[first, last]`,
+ * Рисует документ блоками верхнего уровня; `data-line` и `data-end` блока — его строки в файле. Блоки, чьи строки пересекаются с `[first, last]`,
  * собираются в один элемент `section.hit` с подписью «строки N–M · найдено».
  */
 export function renderDocument(text: string, highlight?: Highlight): string {
@@ -128,7 +128,7 @@ export function renderDocument(text: string, highlight?: Highlight): string {
       parts.push("</section>");
       open = false;
     }
-    parts.push(marked.parser([token] as Token[]));
+    parts.push(marked.parser([token] as Token[]).replace(/^<[a-z][a-z0-9]*/, `$& data-line="${start}" data-end="${start + countLines(token.raw.trimEnd())}"`));
   }
   if (open) parts.push("</section>");
   return parts.join("\n");

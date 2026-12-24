@@ -36,6 +36,9 @@ it("выбор FP16 меняет только черновик, требует �
   await render("directml");
   const button = [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Выбрать FP16")!;
   expect(button).toBeTruthy();
+  // Подсказка стоит под списком моделей и не сдвигает карточки при выборе.
+  const last = [...document.querySelectorAll('[role="radio"]')].at(-1)!;
+  expect(last.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   button.click(); flushSync();
   expect(settings.draft!.embed.model).toBe("BAAI/bge-m3:fp16");
   expect(settings.saved!.embed.model).toBe("BAAI/bge-m3");

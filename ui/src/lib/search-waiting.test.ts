@@ -55,7 +55,9 @@ it("баннер модели держится, пока activity называе
   loading = [];
   await vi.advanceTimersByTimeAsync(1000);
   expect(app.waitingModel).toBe(false);
+  expect(app.waitedModel).toBe(true);
   answer(found); await pending;
+  expect(app.waitedModel).toBe(false);
 });
 
 it("поиск по словам о модели не спрашивает", async () => {

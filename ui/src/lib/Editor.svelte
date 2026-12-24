@@ -41,24 +41,44 @@
   class FoundLabel extends WidgetType {
     readonly first: number;
     readonly last: number;
-    constructor(first: number, last: number) { super(); this.first = first; this.last = last; }
-    eq(other: FoundLabel) { return this.first === other.first && this.last === other.last; }
+    /** Снятая подпись: невидима, но держит высоту, чтобы текст под курсором не прыгал. */
+    readonly spent: boolean;
+    constructor(first: number, last: number, spent = false) { super(); this.first = first; this.last = last; this.spent = spent; }
+    eq(other: FoundLabel) { return this.first === other.first && this.last === other.last && this.spent === other.spent; }
     toDOM() {
       const node = document.createElement('div');
-      node.className = 'cm-found-label';
+      node.className = this.spent ? 'cm-found-gap' : 'cm-found-label';
+      if (this.spent) node.setAttribute('aria-hidden', 'true');
       node.textContent = this.first === this.last ? 'строка ' + this.first + ' · найдено' : 'строки ' + this.first + '–' + this.last + ' · найдено';
       return node;
     }
+  }
+  const labelAt = (widget: FoundLabel, pos: number) => Decoration.widget({ widget, block: true, side: -1 }).range(pos);
+  /** Снимает подсветку, оставляя на месте подписи пустое место той же высоты. */
+  function spend(value: DecorationSet, tr: Transaction): DecorationSet {
+    const left = [];
+    for (const range = value.iter(); range.value; range.next()) {
+      const widget: unknown = range.value.spec.widget;
+      if (!(widget instanceof FoundLabel)) continue;
+      const line = tr.state.doc.lineAt(tr.changes.mapPos(range.from, -1));
+      left.push(labelAt(new FoundLabel(widget.first, widget.last, true), line.from));
+    }
+    return Decoration.set(left);
+  }
+  function isSpent(value: DecorationSet): boolean {
+    const widget: unknown = value.iter().value?.spec.widget;
+    return widget instanceof FoundLabel && widget.spent;
   }
   const hitField = StateField.define<DecorationSet>({
     create: () => Decoration.none,
     update(value, tr) {
       for (const effect of tr.effects) {
         if (!effect.is(setHit)) continue;
-        if (!effect.value) return Decoration.none;
+        // Место держит только подпись, снятая правкой; без правки отрывок уходит вместе с местом.
+        if (!effect.value) return tr.docChanged || isSpent(value) ? spend(value, tr) : Decoration.none;
         const first = tr.state.doc.lineAt(effect.value.from);
         const last = tr.state.doc.lineAt(effect.value.to);
-        const marks = [Decoration.widget({ widget: new FoundLabel(first.number, last.number), block: true, side: -1 }).range(first.from)];
+        const marks = [labelAt(new FoundLabel(first.number, last.number), first.from)];
         if (effect.value.exact) {
           marks.push(Decoration.line({ class: effect.value.to === effect.value.from ? 'cm-hit cm-found-line' : 'cm-found-line' }).range(first.from));
           if (effect.value.to > effect.value.from) marks.push(Decoration.mark({ class: 'cm-hit' }).range(effect.value.from, effect.value.to));
@@ -69,7 +89,9 @@
         }
         return Decoration.set(marks, true);
       }
-      return tr.docChanged ? Decoration.none : value;
+      if (!tr.docChanged) return value;
+      // Замена текста с диска переписывает документ целиком: месту подписи держаться не за что.
+      return tr.annotation(external) ? Decoration.none : spend(value, tr);
     },
     provide: (field) => EditorView.decorations.from(field),
   });
@@ -111,7 +133,8 @@
     ".cm-hit": { background: "var(--accent-soft)" },
     ".cm-found-line": { borderLeft: "2px solid var(--accent)" },
     ".cm-jump": { background: "var(--accent-soft)" },
-    ".cm-found-label": { fontFamily: "var(--sans)", fontSize: "11px", color: "var(--accent-text)", padding: "3px 8px", borderLeft: "2px solid var(--accent)", background: "var(--accent-soft)" },
+    ".cm-found-label, .cm-found-gap": { fontFamily: "var(--sans)", fontSize: "11px", color: "var(--accent-text)", padding: "3px 8px", borderLeft: "2px solid var(--accent)", background: "var(--accent-soft)" },
+    ".cm-found-gap": { visibility: "hidden" },
     ".cm-panels": { background: "var(--panel-2)", color: "var(--text)" },
     ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--line)" },
     ".cm-panel.cm-search": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 6px", padding: "6px 30px 6px 10px", fontFamily: "var(--sans)" },
@@ -191,6 +214,24 @@
     const doc = view.state.doc;
     const info = doc.line(Math.min(Math.max(1, line), doc.lines));
     view.dispatch({ selection: { anchor: info.from }, effects: placement(info.from) });
+  }
+
+  /** Запас в px: строка, от которой у верхнего края виден только хвост, первой видимой не считается. */
+  const TOP_SLACK = 4;
+
+  /** Первая видимая строка (с 1): её переносит переключение «исходник / рендер». */
+  export function topLine(): number {
+    if (!view) return 1;
+    const height = view.scrollDOM.getBoundingClientRect().top - view.documentTop + TOP_SLACK;
+    return view.state.doc.lineAt(view.lineBlockAtHeight(height).from).number;
+  }
+
+  /** Ставит строку (с 1) к верхнему краю и курсор в её начало. */
+  export function showAtTop(line: number): void {
+    if (!view) return;
+    const doc = view.state.doc;
+    const info = doc.line(Math.min(Math.max(1, line), doc.lines));
+    view.dispatch({ selection: { anchor: info.from }, effects: EditorView.scrollIntoView(info.from, { y: "start", yMargin: 0 }) });
   }
 
   /** Переход к заголовку: то же, что `scrollToLine`, и строка подсвечивается на 1,2 с. */
@@ -375,6 +416,12 @@
     if (!view || (next === echoed && version === loadedVersion)) return;
     echoed = next;
     loadedVersion = version;
+    // Чтение с диска вернуло тот же текст: найденный отрывок и прокрутка остаются, сбрасывается только отмена.
+    if (view.state.doc.toString() === next) {
+      view.dispatch({ effects: undoHistory.reconfigure([]) });
+      view.dispatch({ effects: undoHistory.reconfigure(history()) });
+      return;
+    }
     // Перечитанный с диска текст заменяет документ, курсор остаётся на прежнем смещении.
     const { anchor, head } = view.state.selection.main;
     const end = next.length;

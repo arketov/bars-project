@@ -20,7 +20,7 @@ beforeEach(() => {
   app.projects = [{ path: "C:/p", name: "Проект", docs_root: "docs", state: "ready", modules: [] }];
   app.current = "C:/p"; app.tree = []; app.selected = new Set(); app.query = "возврат";
   app.results = null; app.searchedQuery = ""; app.searching = false; app.searchError = null; app.searchUnsaved = [];
-  app.waitingModel = false; app.searchSeconds = 0; app.searchCancelled = false; app.count = null; app.showScores = false;
+  app.waitingModel = false; app.waitedModel = false; app.searchSeconds = 0; app.searchCancelled = false; app.count = null; app.showScores = false;
   app.displayed = null; app.markedRequest = null; app.status = null;
   component = mount(SearchPane, { target: document.body }); flushSync();
 });
@@ -81,6 +81,22 @@ it("ожидание модели: баннер с кнопкой «Искать
   app.searching = true; app.waitingModel = true; flushSync();
   expect(document.body.textContent).toContain("Загружается модель поиска");
   button("Искать по словам сейчас").click(); expect(words).toHaveBeenCalled();
+});
+
+it("модель загрузилась, а поиск идёт: заглушки на месте, баннер скрыт без сдвига", () => {
+  app.searching = true; app.waitingModel = true; app.waitedModel = true; flushSync();
+  app.waitingModel = false; flushSync();
+  expect(document.querySelectorAll(".skeleton")).toHaveLength(3);
+  expect(document.querySelector(".model-wait")!.classList.contains("loaded")).toBe(true);
+});
+
+it("полоса обновления индекса стоит вне прокручиваемой выдачи", () => {
+  vi.spyOn(app, "waitingOf").mockReturnValue(2);
+  vi.spyOn(app, "documentsOf").mockReturnValue(10);
+  app.projects[0].state = "ready"; app.results = output([hit("a.md", 1, "Документ/Сроки")]);
+  app.current = null; flushSync(); app.current = "C:/p"; flushSync();
+  expect(document.querySelector(".index-note")!.textContent).toContain("ждут 2 документа");
+  expect(document.querySelector(".results")!.textContent).not.toContain("Идёт обновление индекса");
 });
 
 it("идёт поиск: секунды со второй и «Отменить», после отмены — «Поиск отменён»", () => {

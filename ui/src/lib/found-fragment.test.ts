@@ -78,6 +78,52 @@ it("внешний текст снимает подпись, новый пере
   expect(label()).toBe("строка 4 · найдено");
 });
 
+it("после первой правки на месте подписи остаётся пустое место, новый переход его заменяет", () => {
+  hits.set("hit", { first: 2, last: 3 });
+  component = mount(Editor, { target: document.body, props: { text, get hit() { return hits.get("hit"); }, oninput: vi.fn() } }); flushSync();
+  const gap = () => document.querySelector(".cm-found-gap");
+  view().dispatch({ changes: { from: view().state.doc.length, insert: "!" }, userEvent: "input.type" }); flushSync();
+  hits.set("hit", null); flushSync();
+  expect(label()).toBeUndefined();
+  expect(gap()?.getAttribute("aria-hidden")).toBe("true");
+  expect(gap()?.nextElementSibling?.textContent).toBe("Первая строка");
+  hits.set("hit", { first: 4, last: 4 }); flushSync();
+  expect(gap()).toBeNull(); expect(label()).toBe("строка 4 · найдено");
+});
+
+it("чтение того же текста с диска не снимает найденный отрывок", () => {
+  hits.set("hit", { first: 2, last: 3 }); hits.set("version", 0);
+  component = mount(Editor, { target: document.body, props: { text, get hit() { return hits.get("hit"); }, get historyVersion() { return hits.get("version"); }, oninput: vi.fn() } }); flushSync();
+  const before = label();
+  hits.set("version", 1); flushSync();
+  expect(before).toBeDefined(); expect(label()).toBe(before);
+});
+
+it("переключение «исходник / рендер» переносит первую видимую строку в обе стороны", async () => {
+  const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 2, last_line: 2 };
+  vi.mocked(documentRead).mockResolvedValue({ status: "ok", text, revision: "r1", eol: "lf", bom: false, size: text.length, read_only: null });
+  component = mount(WorkspaceDocument, { target: document.body, props: { project: "C:/fragment", hit: reference, initial: { hit: reference, title: "Документ", text, missing: false } } });
+  flushSync(); await settle(); await settle();
+  const toggle = () => document.querySelector<HTMLButtonElement>('[aria-label="Исходник / рендер"]')!.click();
+  const body = document.querySelector<HTMLElement>(".body")!;
+  Object.defineProperty(body, "scrollTop", { value: 0, writable: true });
+  // Вёрстки в jsdom нет: блок со строки N стоит на высоте N·100 и занимает 100.
+  const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const line = Number((this as HTMLElement).dataset?.line ?? 0);
+    const top = line ? line * 100 - body.scrollTop : 0, height = line ? 100 : 0;
+    return { top, height, bottom: top + height, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+  });
+  const third = text.indexOf("Вторая");
+  const block = vi.spyOn(view(), "lineBlockAtHeight").mockReturnValue({ from: third } as ReturnType<EditorView["lineBlockAtHeight"]>);
+  try {
+    toggle(); block.mockRestore(); await settle();
+    // Строка 3 — вторая из трёх строк абзаца, начатого на строке 2.
+    expect(body.scrollTop).toBeCloseTo(200 + 100 / 3);
+    toggle(); await settle();
+    expect(view().state.selection.main.head).toBe(third);
+  } finally { rects.mockRestore(); }
+});
+
 it("переход к строке подсвечивает её до таймера или правки, повторный переносит подсветку", () => {
   vi.useFakeTimers();
   try {
