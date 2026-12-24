@@ -77,3 +77,37 @@ it.each([
   expect(settings.draft?.embed).toEqual(saved.embed);
   expect(settings.saved).toEqual(saved);
 });
+
+it("поля «Поиска», «Нарезки» и внешнего провайдера названы видимой подписью", async () => {
+  const output = await mockCall("settings_get", {}) as SettingsOutput;
+  settings.saved = clone(output.settings);
+  settings.draft = clone(output.settings);
+  settings.draft.embed.source = "remote";
+  settings.draft.rerank.enabled = true;
+  settings.draft.rerank.source = "remote";
+  const names = (input: HTMLInputElement) => [...input.labels!].map(node => node.textContent!.trim()).join(" ") || input.getAttribute("aria-label");
+  const show = (tab: typeof app.settingsTab) => {
+    if (component) unmount(component);
+    app.settingsTab = tab;
+    component = mount(SettingsPage, { target: document.body, props: { embedded: true } });
+    flushSync();
+  };
+  const fields = () => [...document.querySelectorAll<HTMLInputElement>(".field input, .keyrow input")];
+  show("models");
+  [...document.querySelectorAll("button")].filter(b => /^(Задать|Заменить) ключ…$/.test(b.textContent!.trim())).forEach(b => b.click());
+  flushSync();
+  for (const title of ["Адрес API", "Модель", "Ключ", "Переменная окружения"]) {
+    expect(fields().filter(input => names(input) === title)).toHaveLength(2);
+  }
+  expect(fields().filter(input => !names(input))).toEqual([]);
+  const ids = [...document.querySelectorAll("[id]")].map(node => node.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const [tab, titles] of [
+    ["search", ["Результатов с реранком", "Результатов без реранка", "Кандидатов от каждого поиска", "Кандидатов на реранк"]],
+    ["chunks", ["Минимум, знаков", "Максимум, знаков"]],
+  ] as const) {
+    show(tab);
+    for (const title of titles) expect(fields().filter(input => names(input) === title)).toHaveLength(1);
+    expect(fields().filter(input => !names(input))).toEqual([]);
+  }
+});

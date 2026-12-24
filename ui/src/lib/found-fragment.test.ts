@@ -152,3 +152,13 @@ it("переход из структуры в режиме рендера отк
   expect(document.querySelector(".cm-jump")?.textContent).toBe("# Документ");
   expect(view().state.selection.main.head).toBe(0);
 });
+
+it("обрезанные название и путь в шапке документа читаются по подсказке", async () => {
+  const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 2, last_line: 2 };
+  vi.mocked(documentRead).mockResolvedValue({ status: "ok", text, revision: "r1", eol: "lf", bom: false, size: text.length, read_only: null });
+  component = mount(WorkspaceDocument, { target: document.body, props: { project: "C:/fragment", hit: reference, initial: { hit: reference, title: "Документ", text, missing: false } } });
+  flushSync(); await settle(); await settle();
+  const title = document.querySelector<HTMLElement>("header b")!;
+  expect(title.title).toBe(title.textContent);
+  expect(document.querySelector<HTMLElement>("header small")!.title).toBe("docs/a.md");
+});

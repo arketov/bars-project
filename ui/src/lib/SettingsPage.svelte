@@ -16,6 +16,8 @@
   import type { EmbedDoc, InstallClientName, ModelInfo, ModelSourceName, RerankDoc } from "./types";
 
   let { embedded = false }: { embedded?: boolean } = $props();
+  // Настройки бывают открыты и экраном, и вкладкой: id полей у каждого экземпляра свои.
+  const uid = $props.id();
   onMount(() => {
     if (!embedded || !settings.draft) void settings.load();
     const leave = () => settings.confirmLeave();
@@ -315,10 +317,10 @@
         <div class="group">
           <div class="ghead"><h2>Число результатов</h2></div>
           <div class="gbody">
-            <div class="field"><div class="lbl"><b>Результатов с реранком</b></div><div><input class="inp" type="number" min="1" bind:value={draft.search.results_reranked} />{#if errors["search.results_reranked"]}<small class="err">{errors["search.results_reranked"]}</small>{/if}</div></div>
-            <div class="field"><div class="lbl"><b>Результатов без реранка</b></div><div><input class="inp" type="number" min="1" bind:value={draft.search.results} />{#if errors["search.results"]}<small class="err">{errors["search.results"]}</small>{/if}</div></div>
-            <div class="field"><div class="lbl"><b>Кандидатов от каждого поиска</b><small>Полнотекстового и векторного <code>candidates</code></small></div><div><input class="inp" type="number" min="1" bind:value={draft.search.candidates} />{#if errors["search.candidates"]}<small class="err">{errors["search.candidates"]}</small>{/if}</div></div>
-            <div class="field"><div class="lbl"><b>Кандидатов на реранк</b><small>Лучшие после слияния <code>rerank_candidates</code></small></div><div><input class="inp" type="number" min="1" bind:value={draft.search.rerank_candidates} />{#if errors["search.rerank_candidates"]}<small class="err">{errors["search.rerank_candidates"]}</small>{/if}</div></div>
+            <div class="field"><div class="lbl"><label for={`${uid}-results-reranked`}><b>Результатов с реранком</b></label></div><div><input id={`${uid}-results-reranked`} class="inp" type="number" min="1" bind:value={draft.search.results_reranked} />{#if errors["search.results_reranked"]}<small class="err">{errors["search.results_reranked"]}</small>{/if}</div></div>
+            <div class="field"><div class="lbl"><label for={`${uid}-results`}><b>Результатов без реранка</b></label></div><div><input id={`${uid}-results`} class="inp" type="number" min="1" bind:value={draft.search.results} />{#if errors["search.results"]}<small class="err">{errors["search.results"]}</small>{/if}</div></div>
+            <div class="field"><div class="lbl"><label for={`${uid}-candidates`}><b>Кандидатов от каждого поиска</b></label><small>Полнотекстового и векторного <code>candidates</code></small></div><div><input id={`${uid}-candidates`} class="inp" type="number" min="1" bind:value={draft.search.candidates} />{#if errors["search.candidates"]}<small class="err">{errors["search.candidates"]}</small>{/if}</div></div>
+            <div class="field"><div class="lbl"><label for={`${uid}-rerank-candidates`}><b>Кандидатов на реранк</b></label><small>Лучшие после слияния <code>rerank_candidates</code></small></div><div><input id={`${uid}-rerank-candidates`} class="inp" type="number" min="1" bind:value={draft.search.rerank_candidates} />{#if errors["search.rerank_candidates"]}<small class="err">{errors["search.rerank_candidates"]}</small>{/if}</div></div>
             <div class="field">
               <div class="lbl"><b>Пределы для агента</b><small>Больше агент запросить не может <code>max_results · max_candidates · max_rerank_candidates</code></small></div>
               <div class="pair">
@@ -350,8 +352,8 @@
         <div class="group">
           <div class="ghead"><h2>Размер чанка</h2></div>
           <div class="gbody">
-            <div class="field"><div class="lbl"><b>Минимум, знаков</b><small>Раздел короче склеивается со следующим</small></div><div><input class="inp" type="number" min="1" bind:value={draft.chunking.min_chars} />{#if errors["chunking.min_chars"]}<small class="err">{errors["chunking.min_chars"]}</small>{/if}</div></div>
-            <div class="field"><div class="lbl"><b>Максимум, знаков</b><small>Раздел длиннее режется на несколько чанков</small></div><div><input class="inp" type="number" min="1" bind:value={draft.chunking.max_chars} />{#if errors["chunking.max_chars"]}<small class="err">{errors["chunking.max_chars"]}</small>{/if}</div></div>
+            <div class="field"><div class="lbl"><label for={`${uid}-min-chars`}><b>Минимум, знаков</b></label><small>Раздел короче склеивается со следующим</small></div><div><input id={`${uid}-min-chars`} class="inp" type="number" min="1" bind:value={draft.chunking.min_chars} />{#if errors["chunking.min_chars"]}<small class="err">{errors["chunking.min_chars"]}</small>{/if}</div></div>
+            <div class="field"><div class="lbl"><label for={`${uid}-max-chars`}><b>Максимум, знаков</b></label><small>Раздел длиннее режется на несколько чанков</small></div><div><input id={`${uid}-max-chars`} class="inp" type="number" min="1" bind:value={draft.chunking.max_chars} />{#if errors["chunking.max_chars"]}<small class="err">{errors["chunking.max_chars"]}</small>{/if}</div></div>
           </div>
         </div>
       {:else if draft && tab === "indexing"}

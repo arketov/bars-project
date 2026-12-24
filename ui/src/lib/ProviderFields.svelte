@@ -6,6 +6,7 @@
   // Поля внешнего провайдера и локального адреса (settings-window.md, «Вкладка Модели»).
   // Ключ уходит в хранилище ОС; в поле виден только запрос на ввод и имя записи.
   let { cfg = $bindable(), kind }: { cfg: EmbedDoc | RerankDoc; kind: "embed" | "rerank" } = $props();
+  const uid = $props.id();
 
   let editing = $state(false);
   let secret = $state("");
@@ -26,9 +27,9 @@
 </script>
 
 <div class="field">
-  <div class="lbl"><b>Адрес API</b><small>{cfg.source === "tei" ? "Корень сервера TEI, без /embed, /rerank и /v1" : cfg.source === "ollama" ? "Корень сервера Ollama, без /api и /v1" : cfg.source === "remote" ? "OpenAI-совместимый endpoint" : "Локальный OpenAI-совместимый сервер"}</small></div>
+  <div class="lbl"><label for={`${uid}-${kind}-base-url`}><b>Адрес API</b></label><small>{cfg.source === "tei" ? "Корень сервера TEI, без /embed, /rerank и /v1" : cfg.source === "ollama" ? "Корень сервера Ollama, без /api и /v1" : cfg.source === "remote" ? "OpenAI-совместимый endpoint" : "Локальный OpenAI-совместимый сервер"}</small></div>
   <div>
-    <input class="inp mono" placeholder={cfg.source === "ollama" ? "http://127.0.0.1:11434" : cfg.source === "lmstudio" ? "http://127.0.0.1:1234" : "https://api.example.com/v1"} bind:value={cfg.base_url} />
+    <input id={`${uid}-${kind}-base-url`} class="inp mono" placeholder={cfg.source === "ollama" ? "http://127.0.0.1:11434" : cfg.source === "lmstudio" ? "http://127.0.0.1:1234" : "https://api.example.com/v1"} bind:value={cfg.base_url} />
     {#if errors[`${kind}.base_url`]}<small class="err">{errors[`${kind}.base_url`]}</small>{/if}
   </div>
 </div>
@@ -46,9 +47,9 @@
   <p>Запустите сервер LM Studio и укажите идентификатор embedding-модели из него (например, text-embedding-qwen3-embedding-0.6b). GPU, контекстом и выгрузкой управляет LM Studio. Штатного API rerank нет — выберите его отдельно. Для Qwen3 сохраняйте имя семейства в идентификаторе. После замены весов под прежним именем нужна полная переиндексация.</p>
 {/if}
 <div class="field">
-  <div class="lbl"><b>Модель</b></div>
+  <div class="lbl"><label for={`${uid}-${kind}-model`}><b>Модель</b></label></div>
   <div>
-    <input class="inp mono" bind:value={cfg.model} />
+    <input id={`${uid}-${kind}-model`} class="inp mono" bind:value={cfg.model} />
     {#if errors[`${kind}.model`]}<small class="err">{errors[`${kind}.model`]}</small>{/if}
   </div>
   <!-- Меняется по мере ввода имени: отдельной строкой сетки под полем, чтобы поле и подпись не двигались. -->
@@ -68,15 +69,15 @@
   </div>
   {#if editing}
     <form class="keyrow" onsubmit={(event) => { event.preventDefault(); void saveKey(); }}>
-      <input class="inp mono" type="password" autocomplete="off" placeholder="Вставьте ключ" bind:value={secret} />
+      <input class="inp mono" type="password" autocomplete="off" aria-label="Ключ" placeholder="Вставьте ключ" bind:value={secret} />
       <button class="btn" type="submit" disabled={!secret}>Сохранить ключ</button>
       <button class="ghost" type="button" onclick={() => { editing = false; secret = ""; }}>Отмена</button>
     </form>
   {/if}
   <div class="field">
-    <div class="lbl"><b>Переменная окружения</b><small>Если задана — используется вместо ключа</small></div>
+    <div class="lbl"><label for={`${uid}-${kind}-key-env`}><b>Переменная окружения</b></label><small>Если задана — используется вместо ключа</small></div>
     <div>
-      <input class="inp mono" placeholder="OPENROUTER_API_KEY" bind:value={cfg.api_key_env} />
+      <input id={`${uid}-${kind}-key-env`} class="inp mono" placeholder="OPENROUTER_API_KEY" bind:value={cfg.api_key_env} />
       {#if errors[`${kind}.key`]}<small class="err">{errors[`${kind}.key`]}</small>{/if}
     </div>
   </div>

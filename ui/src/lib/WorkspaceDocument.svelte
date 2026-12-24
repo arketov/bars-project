@@ -268,8 +268,8 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions: клавиши всплывают из редактора и элементов документа. -->
-<section class="document" bind:this={section} bind:clientWidth={width} tabindex="-1" onkeydown={commandKey} use:commandAdapter={documentCommands} aria-label={hit.title} data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
-  <header data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "header"}><div><b>{doc?.title ?? hit.title}</b>{#if view.wt}<span class="wt-tag" data-testid="worktree-tag">worktree · {view.wt}</span>{/if}<small>{hit.path}</small></div>
+<section class="document" bind:this={section} bind:clientWidth={width} tabindex="-1" onkeydown={commandKey} use:commandAdapter={documentCommands} aria-label={hit.title} data-document-path={hit.path} data-wt={view.wt ?? undefined} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "render"}>
+  <header data-document-path={hit.path} data-menu-kind={view.wt ? undefined : "file"} data-menu-place={view.wt ? undefined : "header"}><div><b title={doc?.title ?? hit.title}>{doc?.title ?? hit.title}</b>{#if view.wt}<span class="wt-tag" data-testid="worktree-tag">worktree · {view.wt}</span>{/if}<small title={hit.path}>{hit.path}</small></div>
     {#if status}<span class="status" role="status" data-status={buffer?.status}>{status}</span>{/if}
     {#if source && buffer && buffer.status !== "readonly" && !buffer.unread}<button class="tool-toggle" title="Панель разметки" aria-label="Панель разметки" aria-pressed={toolbar} onclick={toggleToolbar}>Aa</button>{/if}
     <button title={source ? "Показать рендер" : "Показать исходник"} aria-label="Исходник / рендер" aria-pressed={source} onclick={togglePreview}><Icon name="eye" size={15} /></button>

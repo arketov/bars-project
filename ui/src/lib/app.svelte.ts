@@ -110,7 +110,7 @@ class App {
   /** Текст ошибки, пока воркер не отвечает (error-states.md, «Воркер недоступен»). */
   workerDown = $state<string | null>(null);
   current = $state<string | null>(remembered());
-  searchUnsaved = $state<{ path: string; reason: string }[]>([]);
+  searchUnsaved = $state<{ path: string; reason: string; wt?: string }[]>([]);
   #leavingProject = false;
   status = $state<StatusOutput | null>(null);
 
@@ -181,7 +181,7 @@ class App {
   auditsOpen = $state(false);
   auditsVersion = $state(0);
   /** Контекст отображённой выдачи для ручной отметки «Не хватило знаний» (NT-02): не поле ввода, а то, что искали. */
-  displayed = $state<{ requestId: string; project: string; query: string; modules: string[]; files: string[]; limit: number | null } | null>(null);
+  displayed = $state<{ requestId: string; project: string; query: string; modules: string[]; files: string[]; limit: number | null; wt?: string | null } | null>(null);
   /** ID обращения, которое пользователь уже отметил; повторная отметка идемпотентна и не нужна. */
   markedRequest = $state<string | null>(null);
   consentOpen = $state(false);
@@ -549,7 +549,7 @@ class App {
 
   async select(path: string | null): Promise<void> {
     if (this.#leavingProject) return;
-    if (path !== this.current && this.current && editors.unsaved.some(b => b.project === this.current)) {
+    if (path !== this.current && this.current && editors.unsavedOf(this.current).length) {
       this.#leavingProject = true;
       try { if (!await confirmProjectLeave(this.current)) return; }
       finally { this.#leavingProject = false; }
@@ -690,12 +690,13 @@ class App {
     } catch { /* остаётся прежний список */ }
   }
 
-  openSearchUnsaved(path: string): void {
-    const buffer = this.current ? editors.get(this.current, path) : undefined;
-    if (!buffer) { void this.openDocument({path, title:path, first_line:0, last_line:0}); return; }
+  openSearchUnsaved(path: string, wt?: string): void {
+    const buffer = this.current ? editors.get(viewKey(this.current, wt), path) : undefined;
+    const hit = { path, title: path, first_line: 0, last_line: 0, ...(wt ? { wt } : {}) };
+    if (!buffer) { void this.openDocument(hit); return; }
     this.view = "main";
-    this.viewer = {hit:{path,title:path,first_line:0,last_line:0},title:path,text:buffer.text,missing:false};
-    this.activeDocument = path;
+    this.viewer = { hit, title: path, text: buffer.text, missing: false };
+    this.activeDocument = wt ? null : path;
   }
 
   /** Поиск. `wordsOnly` — «Искать по словам сейчас»: воркер не ждёт загрузку модели и ищет по словам запроса. */
@@ -725,9 +726,11 @@ class App {
     // Поиск «по словам» модель не ждёт: спрашивать о ней незачем.
     if (!options.retry) this.#watchSearch(searchId, !options.wordsOnly);
     try {
-      const unsaved = editors.unsaved.some(b => b.project === project.path) ? await editors.flush(project.path) : [];
+      // Запись охватывает все копии проекта, а предупреждение относится только к той, где идёт поиск.
+      const key = viewKey(project.path, view);
+      const unsaved = editors.unsaved.some(b => b.project === key) ? (await editors.flush(key)).filter(b => b.project === key) : [];
       if (searchId !== this.#searchId || this.current !== project.path) return;
-      this.searchUnsaved = unsaved.map(b => ({ path: b.path, reason: b.message || "Правки не записаны" }));
+      this.searchUnsaved = unsaved.map(b => ({ path: b.path, reason: b.message || "Правки не записаны", ...(view ? { wt: view } : {}) }));
       this.searchedQuery = query;
       if (project.state === "reindex_required") {
         // Поиск ждёт согласия на переиндексацию (error-states.md): воркеру не звоним.
@@ -754,7 +757,7 @@ class App {
       if (searchId !== this.#searchId || this.current !== project.path) return;
       this.searchError = null;
       this.results = output;
-      this.displayed = { requestId, project: project.path, query, modules, files, limit };
+      this.displayed = { requestId, project: project.path, query, modules, files, limit, wt: view };
       this.markedRequest = null;
       this.#notifications.resolve(`search:${project.path}`);
       if (output.rerank_error) this.#notifications.error(`rerank:${project.path}`, `Ошибка оценки моделью · ${project.name}`, "Поиск выполнен без оценки моделью. Проверьте модель и подключение.", "models");
@@ -971,7 +974,7 @@ class App {
         this.view = "main";
           // Т-32: только явный клик по файлу папки разрешает пустой редактируемый документ.
           this.viewer = { hit, title: hit.title, text: "", missing: !missingIsDraft };
-          if (missingIsDraft) this.activeDocument = hit.path;
+          if (missingIsDraft) this.activeDocument = hit.wt ? null : hit.path;
       } else {
         this.flash(error instanceof Error ? error.message : String(error), true);
       }
@@ -1075,7 +1078,7 @@ class App {
 
   async removeProject(path: string): Promise<void> {
     try {
-      if (editors.unsaved.some(b => b.project === path) && !await confirmProjectLeave(path)) return;
+      if (editors.unsavedOf(path).length && !await confirmProjectLeave(path)) return;
       // Имя берём до перечитывания реестра: после него проекта в списке уже нет.
       const name = this.projects.find(p => p.path === path)?.name ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
       await call("unregister", { cwd: path, project: path });
@@ -1106,7 +1109,7 @@ class App {
     this.deleteBusy = true;
     this.deleteError = null;
     try {
-      if (editors.unsaved.some(b => b.project === project.path) && !await confirmProjectLeave(project.path)) { this.deleteBusy = false; return; }
+      if (editors.unsavedOf(project.path).length && !await confirmProjectLeave(project.path)) { this.deleteBusy = false; return; }
       await call("project_delete", { project: project.path, confirmed: true });
     } catch (error) {
       this.deleteError = error instanceof Error ? error.message : String(error);
@@ -1129,7 +1132,7 @@ class App {
       this.query = "";
       this.view = "main";
       this.consentOpen = false;
-      await this.select(this.projects[0]?.path ?? null);
+      await this.select(topLevelProjects(this.projects)[0]?.path ?? null);
     }
     this.flash(`Проект «${project.name}» удалён из bars`);
   }
@@ -1190,9 +1193,12 @@ class App {
   async recheck(): Promise<void> {
     if (this.checking) return;
     this.checking = true;
+    const path = this.current;
     try {
       await call("check_all");
       await this.refresh(true);
+      // Без сообщения неудачная проверка не меняет на экране ничего.
+      if (this.current === path && this.project?.state === "unavailable") this.flash("Папка проекта всё ещё не найдена");
     } catch (error) {
       this.flash(error instanceof Error ? error.message : String(error), true);
     } finally {

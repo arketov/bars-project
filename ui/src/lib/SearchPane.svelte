@@ -7,7 +7,7 @@
   import ResultCard from "./ResultCard.svelte";
   import SearchError from "./SearchError.svelte";
   import { decimal } from "./format";
-  import { touchedModules } from "./tree";
+  import { touchedModules, type TreeNode } from "./tree";
   import { graphScope } from "./graph-scope.svelte";
   import { dropToken, groupHits, hasOperators, markerFor, parseQuery, sectionsWord, withoutOperators } from "./search-results";
 
@@ -18,6 +18,16 @@
     !!project && project.state !== "reindex_required" && app.waitingOf(project.path) > 0 && app.documentsOf(project) > 0,
   );
   const percent = $derived(project ? app.progressOf(project.path) : null);
+  /**
+   * Первая индексация ещё не дала ни одного документа. На обходе папки задание не знает числа документов, поэтому
+   * смотрим на само задание; дерево без документов — проект без документации, его проверка первой индексацией не называется.
+   */
+  const hasFile = (node: TreeNode): boolean => node.kind === "file" || node.children.some(hasFile);
+  const firstIndexing = $derived(
+    !!project && app.documentsOf(project) === 0 && app.tree.some(hasFile) &&
+      (project.state === "indexing" || app.activity?.running?.project === project.path ||
+        !!app.activity?.queue.some((job) => job.project === project.path)),
+  );
   const results = $derived(app.results);
   const cards = $derived(groupHits(results?.results ?? []));
   const sectionCount = $derived(results?.results.length ?? 0);
@@ -35,6 +45,8 @@
   const staleScope = $derived.by(() => {
     const shown = app.displayed;
     if (!shown) return false;
+    // Вид входит в область: те же галочки в worktree — другой поиск.
+    if ((shown.wt ?? null) !== app.selectionView) return true;
     const now = app.scope;
     return JSON.stringify({ modules: shown.modules, files: shown.files }) !== JSON.stringify({ modules: now.modules, files: now.files });
   });
@@ -134,6 +146,16 @@
 
 <svelte:window onclick={(event) => { if (helpOpen && !(event.target as Element).closest?.(".help")) helpOpen = false; }} />
 
+{#snippet indexingFirst(name: string)}
+  <div class="empty">
+    <div class="art"><Icon name="search" size={30} width={2} /></div>
+    <h1>{name} индексируется впервые</h1>
+    <p>Пока в индексе ничего нет, поиск вернёт пустой результат. Дерево документов уже видно.</p>
+    {#if percent !== null}<p class="muted mini">{percent} %</p>{/if}
+    <div class="acts"><button class="ghost" onclick={() => app.openIndexing()}>Ход индексации</button></div>
+  </div>
+{/snippet}
+
 <main>
   <div class="top">
     {#if fromGraph}
@@ -218,7 +240,7 @@
       {#if staleScope}<p class="muted hint" role="status">Выдача ниже относится к прежней области. Нажмите «Найти», чтобы искать в {fromGraph ? "области из графа" : "новой"}.</p>{/if}
       {#if app.searchUnsaved.length}
         <div role="alert" class="save-warning">
-          {#each app.searchUnsaved as item}<p>Не записано: <button class="link" onclick={() => app.openSearchUnsaved(item.path)}>{item.path}</button> — {item.reason}{item.reason.endsWith(".") ? "" : "."} Результаты по записанной версии.</p>{/each}
+          {#each app.searchUnsaved as item}<p>Не записано: <button class="link" onclick={() => app.openSearchUnsaved(item.path, item.wt)}>{item.path}</button> — {item.reason}{item.reason.endsWith(".") ? "" : "."} Результаты по записанной версии.</p>{/each}
         </div>
       {/if}
       {#if blocked && project}
@@ -297,12 +319,7 @@
               <ResultCard {card} {marker} />
             {/each}
           {:else if results.indexing && project && app.documentsOf(project) === 0}
-            <div class="empty">
-              <div class="art"><Icon name="search" size={30} width={2} /></div>
-              <h1>{project.name} индексируется впервые</h1>
-              <p>Пока в индексе ничего нет, поиск вернёт пустой результат. Дерево документов уже видно.</p>
-              <div class="acts"><button class="ghost" onclick={() => app.openIndexing()}>Ход индексации</button></div>
-            </div>
+            {@render indexingFirst(project.name)}
           {:else}
             <div class="empty none">
               <div class="art low"><Icon name="search" size={30} width={2} /></div>
@@ -324,6 +341,8 @@
               {/if}
             </div>
           {/if}
+        {:else if firstIndexing && project}
+          {@render indexingFirst(project.name)}
         {:else}
           <div class="start muted">
             {#if project && app.documentsOf(project) > 0}

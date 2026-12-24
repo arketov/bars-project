@@ -22,6 +22,7 @@ beforeEach(() => {
   app.results = null; app.searchedQuery = ""; app.searching = false; app.searchError = null; app.searchUnsaved = [];
   app.waitingModel = false; app.waitedModel = false; app.searchSeconds = 0; app.searchCancelled = false; app.count = null; app.showScores = false;
   app.displayed = null; app.markedRequest = null; app.status = null;
+  app.activity = null; app.selectionView = null; app.wtTrees = {};
   component = mount(SearchPane, { target: document.body }); flushSync();
 });
 afterEach(async () => { await unmount(component); document.body.replaceChildren(); vi.restoreAllMocks(); });
@@ -116,7 +117,8 @@ it("идёт поиск: секунды со второй и «Отменить�
 it("Escape при открытой таблице операторов закрывает только её и возвращает фокус на «?»", () => {
   const help = document.querySelector<HTMLButtonElement>('[aria-label="Как уточнить запрос"]')!;
   const outer = vi.fn();
-  document.body.addEventListener("keydown", outer);
+  // Не на body: там же висит делегированный слушатель Svelte, и stopPropagation соседа на узле не отменяет.
+  window.addEventListener("keydown", outer);
   help.click(); flushSync();
   const inside = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   document.querySelector<HTMLElement>(".pop")!.dispatchEvent(inside); flushSync();
@@ -129,7 +131,7 @@ it("Escape при открытой таблице операторов закр�
   document.querySelector("textarea")!.dispatchEvent(inField); flushSync();
   expect(inField.defaultPrevented).toBe(true);
   expect(document.querySelector(".pop")).toBeNull();
-  document.body.removeEventListener("keydown", outer);
+  window.removeEventListener("keydown", outer);
 });
 
 it("пусто: кнопки только тех операторов, что есть в запросе", () => {
@@ -162,6 +164,33 @@ it("после смены области прежняя выдача помеч�
   expect(document.body.textContent).toContain("Выдача ниже относится к прежней области. Нажмите «Найти», чтобы искать в новой.");
   app.selected = new Set(); flushSync();
   expect(document.body.textContent).not.toContain("относится к прежней области");
+});
+
+it("те же галочки в worktree помечают прежнюю выдачу", () => {
+  const tree = buildTree([{ path: "docs/features/a.md", module: "features", title: "А", chunks: 1 }], "docs");
+  app.tree = tree; app.wtTrees = { "feature-x": tree }; app.selected = new Set(["features"]);
+  app.results = output([hit("docs/features/a.md", 1, "Документ/Сроки")]);
+  app.displayed = { requestId: "r1", project: "C:/p", query: "возврат", ...app.scope, limit: null, wt: null }; flushSync();
+  expect(document.body.textContent).not.toContain("относится к прежней области");
+  app.selectionView = "feature-x"; flushSync();
+  expect(document.body.textContent).toContain("Выдача ниже относится к прежней области");
+});
+
+it("первая индексация видна до первого запроса; без задания и без документов на диске экрана нет", () => {
+  app.tree = buildTree([{ path: "docs/a.md", module: "", title: "А", chunks: 0 }], "docs");
+  const running = { project: "C:/p", docs_total: 0, docs_done: 0 };
+  app.activity = { paused: false, running, queue: [], problems: [] } as unknown as typeof app.activity; flushSync();
+  expect(document.querySelector(".empty h1")!.textContent).toBe("Проект индексируется впервые");
+  expect(button("Ход индексации")).toBeDefined();
+  app.searchCancelled = true; flushSync();
+  expect(document.querySelector(".empty")).toBeNull();
+  app.searchCancelled = false; app.activity = { paused: false, running: null, queue: [], problems: [] }; flushSync();
+  expect(document.querySelector(".empty")).toBeNull();
+  app.activity = { paused: false, running, queue: [], problems: [] } as unknown as typeof app.activity; app.tree = []; flushSync();
+  expect(document.querySelector(".empty")).toBeNull();
+  // Папка без документов — тоже проект без документации.
+  app.tree = [{ path: "empty", name: "empty", label: "empty", kind: "module", chunks: 0, children: [] }]; flushSync();
+  expect(document.querySelector(".empty")).toBeNull();
 });
 
 it("отметка «Добавлено в «Новые темы»» получает фокус вместо исчезнувшей кнопки", async () => {
