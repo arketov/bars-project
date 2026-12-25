@@ -73,7 +73,7 @@ aside { background: var(--panel); border-right: 1px solid var(--line); display: 
 .link:active { opacity: .7; }
 
 /* ---------- общие элементы ---------- */
-input[type=checkbox] { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--line-2); border-radius: var(--r-xs); background: var(--panel); display: grid; place-items: center; flex: none; margin: 1px 0 0; cursor: pointer; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+input[type=checkbox] { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--faint); border-radius: var(--r-xs); background: var(--panel); display: grid; place-items: center; flex: none; margin: 1px 0 0; cursor: pointer; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
 input[type=checkbox]:checked, input[type=checkbox]:indeterminate { background: var(--accent); border-color: var(--accent); }
 input[type=checkbox]:checked::after { content: ""; width: 8px; height: 4px; border-left: 2px solid var(--on-accent); border-bottom: 2px solid var(--on-accent); transform: rotate(-45deg) translate(1px,-1px); }
 input[type=checkbox]:indeterminate::after { content: ""; width: 8px; height: 2px; background: var(--on-accent); border-radius: 1px; }

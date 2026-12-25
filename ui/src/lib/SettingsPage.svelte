@@ -586,6 +586,7 @@
   .mn .warnline { color: var(--mid-text); }
   .switch { width: 36px; height: 20px; border-radius: var(--r-pill); background: var(--line-2); border: 0; position: relative; padding: 0; flex: none; transition: background-color var(--motion-base); }
   .switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform var(--motion-base) var(--ease-out); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .switch:not(.on) { box-shadow: inset 0 0 0 1px var(--faint); }
   .switch.on { background: var(--accent); }
   .switch.on::after { transform: translateX(16px); }
   .client { display: grid; grid-template-columns: 40px 1fr auto; gap: 14px; align-items: center; padding: 14px 18px; }

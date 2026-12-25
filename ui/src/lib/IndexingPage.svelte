@@ -3,7 +3,7 @@
   import { app } from "./app.svelte";
   import { commandAdapter } from './command-adapters';
   let root: HTMLElement;
-  let title: HTMLHeadingElement | undefined;
+  let title = $state<HTMLHeadingElement>();
   import Banner from "./Banner.svelte";
   import { decimal, documents, duration, jobReason, ofDocuments, percentOf, plural, remainingSeconds } from "./format";
   import Icon from "./Icon.svelte";
@@ -21,6 +21,7 @@
   const running = $derived(activity?.running && activity.running.project === project?.path ? activity.running : null);
   const queued = $derived(activity?.queue.find((job) => job.project === project?.path) ?? null);
   const problems = $derived(activity?.problems.find((entry) => entry.project === project?.path) ?? null);
+  const files = $derived(problems?.files ?? []);
   const paused = $derived(activity?.paused ?? false);
   /** Почему сверка не идёт сама: без согласия или без папки «Проверить сейчас» внизу страницы ничего не исправит. */
   const blocked = $derived(!running && !queued && (project?.state === "reindex_required" || project?.state === "unavailable") ? project.state : null);
@@ -33,7 +34,6 @@
     ...(activity?.running ? [{ ...activity.running, running: true, files: 0 }] : []),
     ...(activity?.queue ?? []).map((job) => ({ ...job, running: false })),
   ]);
-  const files = $derived(problems?.files ?? []);
   const last = $derived(project ? app.latestIndexingResult(project.path) : null);
   const resultState: Record<string, string> = { success: "Готово", partial: "Частичный итог", error: "Ошибка", cancelled: "Отменено" };
 

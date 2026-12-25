@@ -14,7 +14,11 @@ it("перед переносом записывает только проект
   await listeners.get("bars://move-flush-request")!({payload:"C:/a"});
   expect(flush).toHaveBeenLastCalledWith("C:/a");
   expect(invoke).toHaveBeenLastCalledWith("flush_reply",{reply:"clean"});
-  flush.mockResolvedValue([{}] as never);
+  // Незаписанное в копии worktree переносу основной копии не мешает, своё — отменяет его.
+  flush.mockResolvedValue([{project:"C:/b::worktree"}] as never);
+  await listeners.get("bars://move-flush-request")!({payload:"C:/b"});
+  expect(invoke).toHaveBeenLastCalledWith("flush_reply",{reply:"clean"});
+  flush.mockResolvedValue([{project:"C:/b"}] as never);
   await listeners.get("bars://move-flush-request")!({payload:"C:/b"});
   expect(flush).toHaveBeenLastCalledWith("C:/b");
   expect(invoke).toHaveBeenLastCalledWith("flush_reply",{reply:"cancel"});

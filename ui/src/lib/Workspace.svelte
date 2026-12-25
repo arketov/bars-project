@@ -349,15 +349,16 @@
           });
           if (params.params.kind !== "document") return;
           // Состояние, а не переменная: цветная точка ниже следует за переносом документа в другую папку.
-          let path = $state<string>(params.params.hit.path);
-          tab.element.title = path;
+          const opened: string = params.params.hit.path;
+          let path = $state(opened);
+          tab.element.title = opened;
           renamed = params.api.onDidParametersChange((next) => {
             const moved = (next as unknown as PanelParams).hit?.path;
             // Крестик и меню вкладки должны работать по новому пути, а не по тому, с которым вкладка создана.
             if (moved) { path = moved; tab.element.title = moved; tab.element.dataset.documentPath = moved; }
           });
           const tabView = splitView(String(params.params.project ?? ""));
-          tab.element.dataset.documentPath = path;
+          tab.element.dataset.documentPath = opened;
           if (tabView.wt) {
             // Пометка вкладки документа из worktree: сохраняется в файл рабочей копии.
             tab.element.dataset.worktree = tabView.wt;

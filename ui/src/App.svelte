@@ -56,8 +56,8 @@
     if (inTauri()) void documentWindowTarget().then(start).catch(() => start(null));
     else start(target);
     if (inTauri()) {
-      void import("@tauri-apps/api/event").then(({ listen }) =>
-        listen<{ view: string; project: string | null }>("bars://navigate", async ({ payload }) => {
+      void import("@tauri-apps/api/event").then(({ listen }) => {
+        void listen<{ view: string; project: string | null }>("bars://navigate", async ({ payload }) => {
           // Глобальный `listen` получает и адресованное главному окну: окно документа свой проект не меняет.
           if (target) return;
           if (payload.project) await app.select(payload.project);
@@ -65,18 +65,16 @@
           else if (payload.view === "indexing") app.openIndexing();
           else if (payload.view === "projects") app.openProjectsMenu();
           else app.openSearch();
-        }).then(keep),
-      );
-      // Ссылка внутри отдельного окна документа открывает целевой документ вкладкой основного окна (Т-40).
-      void import("@tauri-apps/api/event").then(({ listen }) =>
-        listen<{ project: string; path: string; first_line: number; last_line: number }>("bars://open-document", async ({ payload }) => {
+        }).then(keep);
+        // Ссылка внутри отдельного окна документа открывает целевой документ вкладкой основного окна (Т-40).
+        void listen<{ project: string; path: string; first_line: number; last_line: number }>("bars://open-document", async ({ payload }) => {
           if (target) return;
           if (app.current !== payload.project) await app.select(payload.project);
           // Уход из проекта отменён пользователем: путь из другого проекта здесь читать нельзя.
           if (app.current !== payload.project) return;
           await app.openDocument({ path: payload.path, title: payload.path.split("/").pop() ?? payload.path, first_line: payload.first_line, last_line: payload.last_line });
-        }).then(keep),
-      );
+        }).then(keep);
+      });
     }
     return () => { disposed = true; stops.forEach((stop) => stop()); };
   });

@@ -97,7 +97,7 @@ it("числовое расхождение показывает оба исто
   expect(c.textContent).toContain("30 ↔ 60"); expect(c.querySelectorAll(".subject")).toHaveLength(2);
   button(c,"Игнорировать")!.click(); await settle();
   expect(c.querySelector(".finding")).toBeNull();
-  expect(flash).toHaveBeenCalledWith("Находка скрыта. Чтобы вернуть, включите «Игнорируемые» вверху");
+  expect(flash).toHaveBeenCalledWith("Находка скрыта. Чтобы вернуть, включите «Игнорируемые» вверху", undefined);
   const label = [...host.querySelectorAll("label")].find(l => l.textContent?.trim() === "Игнорируемые")!;
   label.querySelector<HTMLInputElement>("input")!.click(); await settle();
   expect(c.querySelector(".finding")!.textContent).toContain("игнорируется");
