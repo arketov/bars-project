@@ -13,6 +13,9 @@ interface SavedSearch {
   results: typeof app.results;
   displayed: typeof app.displayed;
   searchedQuery: string;
+  searching: boolean;
+  error: typeof app.searchError;
+  cancelled: boolean;
   scroll: number;
 }
 
@@ -64,7 +67,10 @@ class GraphScope {
     return { ok: true, documents: nodes.size, skipped };
   }
 
-  /** «Вернуть прежнюю область»: галочки, запрос, выдача и прокрутка возвращаются без нового поиска. */
+  /**
+   * «Вернуть прежнюю область»: галочки, запрос, выдача или её ошибка и прокрутка возвращаются без нового поиска.
+   * Поиск, который к переходу из графа ещё не ответил, запускается заново: вернуть нечего.
+   */
   restore(): void {
     const s = this.active;
     this.state = null;
@@ -80,11 +86,14 @@ class GraphScope {
     app.query = p.query;
     // Отмена, ошибка и идущий поиск временной области не должны ни заслонить, ни перезаписать прежнюю выдачу.
     app.cancelSearch();
-    app.searchCancelled = false;
-    app.searchError = null;
+    app.searchCancelled = p.cancelled;
+    app.searchError = p.error;
     app.results = p.results;
     app.displayed = p.displayed;
     app.searchedQuery = p.searchedQuery;
+    // Последними: поиск читает возвращённые область и запрос. Автоповтор сохраняет экран «модель грузится».
+    if (p.searching) void app.search();
+    else if (p.error?.kind === "model_loading") void app.search({ retry: true });
     const host = this.scrollHost;
     if (host) requestAnimationFrame(() => { host.scrollTop = p.scroll; });
     this.focusTick++;
@@ -99,6 +108,9 @@ class GraphScope {
       results: app.results,
       displayed: app.displayed,
       searchedQuery: app.searchedQuery,
+      searching: app.searching,
+      error: app.searchError,
+      cancelled: app.searchCancelled,
       scroll: this.scrollHost?.scrollTop ?? 0,
     };
   }

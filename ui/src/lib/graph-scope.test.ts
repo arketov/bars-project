@@ -28,6 +28,9 @@ beforeEach(() => {
   app.results = output;
   app.displayed = displayed(["adr"]);
   app.searchedQuery = "очередь";
+  app.searching = false;
+  app.searchError = null;
+  app.searchCancelled = false;
   app.view = "graph";
   graphScope.state = null;
   target = document.createElement("div");
@@ -76,6 +79,48 @@ it("отмена, ошибка и идущий поиск временной о�
   }
   expect(cancel).toHaveBeenCalledTimes(3);
   cancel.mockRestore();
+});
+
+it("поиск, не ответивший до перехода из графа, после возврата запускается заново в прежней области", () => {
+  const seen: unknown[] = [];
+  const search = vi.spyOn(app, "search").mockImplementation(async (options) => { seen.push([options, [...app.selected], app.query, app.searchedQuery, app.searchError?.kind]); });
+  app.results = null;
+  app.displayed = null;
+  app.searching = true;
+  graphScope.apply(["docs/adr/b.md"]);
+  graphScope.restore();
+  app.searching = false;
+  app.searchError = new BarsError("модель загружается", "model_loading");
+  app.query = "набрано позже";
+  graphScope.apply(["docs/adr/b.md"]);
+  app.searchError = null;
+  graphScope.restore();
+  expect(seen).toEqual([
+    [undefined, ["adr"], "очередь", "очередь", undefined],
+    // Автоповтор: ищется отправленный запрос, экран «модель грузится» остаётся.
+    [{ retry: true }, ["adr"], "набрано позже", "очередь", "model_loading"],
+  ]);
+  search.mockRestore();
+});
+
+it("ошибка и отмена прежнего поиска возвращаются вместе с областью, поиск не повторяется", () => {
+  const search = vi.spyOn(app, "search").mockResolvedValue();
+  const error = new BarsError("диск недоступен");
+  app.results = null;
+  app.searchError = error;
+  graphScope.apply(["docs/adr/b.md"]);
+  app.searchError = null;
+  app.results = output;
+  graphScope.restore();
+  expect([app.searchError, app.results]).toEqual([error, null]);
+  app.searchError = null;
+  app.searchCancelled = true;
+  graphScope.apply(["docs/adr/b.md"]);
+  app.searchCancelled = false;
+  graphScope.restore();
+  expect(app.searchCancelled).toBe(true);
+  expect(search).not.toHaveBeenCalled();
+  search.mockRestore();
 });
 
 it("вторая замена не перезаписывает исходную область; возврат ведёт к первой", () => {
