@@ -1,3 +1,4 @@
+import { documents, ofDocuments, plural } from "./format";
 import type { Operation, OperationEventsOutput } from "./types";
 
 export interface Notice {
@@ -14,24 +15,24 @@ export function operationText(op: Operation): string {
       const errors = r.problems ? ` · ошибок: ${r.problems}` : "";
       return changes || r.problems
         ? `Проверка завершена · найдено: новых ${r.added}, изменённых ${r.changed}, удалённых ${r.removed}${errors} · обновление в очереди`
-        : `Проверка завершена · различий не найдено · проверено ${r.unchanged} документов`;
+        : `Проверка завершена · различий не найдено · проверено ${documents(r.unchanged)}`;
     }
     if (r && !r.index_applied) return `${op.state === "cancelled" ? "Отменено · " : ""}Переиндексация не применена; сохранён прежний индекс`;
-    if (op.state === "cancelled") return `Отменено${op.docs_total !== null ? ` · обработано ${op.docs_done ?? 0} из ${op.docs_total} документов` : ""}${r?.index_applied ? " · изменения до остановки применены" : ""}`;
+    if (op.state === "cancelled") return `Отменено${op.docs_total !== null ? ` · обработано ${op.docs_done ?? 0} из ${ofDocuments(op.docs_total)}` : ""}${r?.index_applied ? " · изменения до остановки применены" : ""}`;
     if (op.state === "error") return op.error ?? "Ошибка операции";
     if (op.kind === "download") return "Файлы модели проверены и готовы";
     if (op.kind === "prepare") return "Модель готова";
-    if (r?.problems) return `Обновлено с ошибками: ${r.problems} документов · добавлено ${r.added}, изменено ${r.changed}, удалено ${r.removed}`;
+    if (r?.problems) return `Обновлено с ошибками: ${documents(r.problems)} · добавлено ${r.added}, изменено ${r.changed}, удалено ${r.removed}`;
     if (r && op.state === "partial") return `Обновлено частично · добавлено ${r.added}, изменено ${r.changed}, удалено ${r.removed}`;
-    if (r) return r.added + r.changed + r.removed === 0 ? `Индекс актуален · проверено ${r.unchanged} документов` : `Индекс обновлён · добавлено ${r.added}, изменено ${r.changed}, удалено ${r.removed}`;
+    if (r) return r.added + r.changed + r.removed === 0 ? `Индекс актуален · проверено ${documents(r.unchanged)}` : `Индекс обновлён · добавлено ${r.added}, изменено ${r.changed}, удалено ${r.removed}`;
     return "Результат недоступен";
   }
   const stages: Record<string, string> = { queued: "В очереди", queue_paused: "Очередь на паузе", pause_requested: "Пауза запрошена · после текущего документа", paused: "На паузе · вся очередь", stop_requested: "Остановка запрошена" };
   if (stages[op.state]) return stages[op.state]
     + (op.kind === "files" && op.docs_total !== null ? ` · документов: ${op.docs_total}` : "")
-    + (op.state === "queued" && op.queue_position !== undefined && op.queue_position !== null ? ` · перед ним ${op.queue_position} заданий` : "");
+    + (op.state === "queued" && op.queue_position !== undefined && op.queue_position !== null ? ` · перед ним ${op.queue_position} ${plural(op.queue_position, ["задание", "задания", "заданий"])}` : "");
   if (op.kind === "download" || op.kind === "prepare") return op.percent === 100 ? (op.kind === "download" ? "Файлы 100 % · проверка файлов" : "Файлы 100 % · подготовка модели") : op.kind === "download" ? "Скачивание файлов модели" : "Подготовка модели";
-  return op.docs_total === null ? "Обход папки" : `${op.docs_done ?? 0} из ${op.docs_total} документов`;
+  return op.docs_total === null ? "Обход папки" : `${op.docs_done ?? 0} из ${ofDocuments(op.docs_total)}`;
 }
 
 /** Снимки каталога/очереди не завершают операции. Итог приходит из журнала worker. */

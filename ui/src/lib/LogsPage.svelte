@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { app } from "./app.svelte";
   import { commandAdapter } from './command-adapters';
   import { copyText, openPath } from './api';
@@ -49,6 +49,13 @@
     }
   }
 
+  // Кнопка выключается на время чтения и теряет фокус: после ответа возвращаем его.
+  async function refreshKeepingFocus(button: HTMLElement) {
+    await refresh();
+    await tick();
+    if (document.activeElement === document.body) button.focus({ preventScroll: true });
+  }
+
   function changeLevel(event: Event) {
     level = (event.currentTarget as HTMLSelectElement).value as LogLevel;
     void refresh();
@@ -71,7 +78,7 @@
         {#each Object.entries(options) as [key, title] (key)}<option value={key}>{title}</option>{/each}
       </select>
     </label>
-    <button class="ghost" onclick={() => void refresh()} disabled={loading}>Обновить</button>
+    <button class="ghost" onclick={(event) => void refreshKeepingFocus(event.currentTarget)} disabled={loading}>Обновить</button>
     <button class="ghost" onclick={() => void copyEntries()} disabled={!data?.entries.length}>Скопировать записи</button>
     <button class="ghost" onclick={() => void revealFolder()} disabled={!data}>Открыть папку логов</button>
   </div>

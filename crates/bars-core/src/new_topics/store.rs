@@ -821,6 +821,20 @@ impl TopicStore {
         })
     }
 
+    /// Решение пользователя и переименование не меняют вопрос: актуальная до них проверка переходит на новую ревизию.
+    /// Уже устаревшие (меньшая ревизия, после объединения — 0) условие не задевает.
+    fn keep_checks_current(
+        tx: &rusqlite::Transaction<'_>,
+        id: i64,
+        revision: i64,
+    ) -> Result<(), StoreError> {
+        tx.execute(
+            "UPDATE checks SET topic_revision=?3 WHERE topic_id=?1 AND topic_revision=?2",
+            params![id, revision, revision + 1],
+        )?;
+        Ok(())
+    }
+
     /// Решение пользователя: «Знаний достаточно» (`Resolved`) или «Всё ещё не хватает» (`Open`).
     /// Материалы последней проверки не стираются. Дата решения сохраняется при закрытии.
     pub fn set_status(
@@ -841,6 +855,7 @@ impl TopicStore {
              resolved_at=CASE WHEN ?2='resolved' THEN ?3 ELSE resolved_at END WHERE id=?1",
             params![id, status.as_str(), at],
         )?;
+        Self::keep_checks_current(&tx, id, revision)?;
         tx.commit()?;
         Ok(Change::Updated {
             revision: revision + 1,
@@ -859,6 +874,7 @@ impl TopicStore {
             "UPDATE topics SET title=?2, revision=revision+1 WHERE id=?1",
             params![id, title],
         )?;
+        Self::keep_checks_current(&tx, id, revision)?;
         tx.commit()?;
         Ok(Change::Updated {
             revision: revision + 1,

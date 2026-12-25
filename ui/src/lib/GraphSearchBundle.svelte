@@ -1,6 +1,7 @@
 <script lang="ts">
     import { label as uiLabel, limitText, graphNote } from "./labels";
     import { app } from "./app.svelte";
+    import { plural } from "./format";
     import {
         sameRef,
         type GraphReply,
@@ -52,7 +53,7 @@
 
 <section class="graph-search-bundle">
     <h2>{related ? "Связанные источники" : "Отношения и пути"}</h2>
-    <p title={`${graph.used_bytes} байт`}>
+    <p title={`${graph.used_bytes} ${plural(graph.used_bytes, ["байт", "байта", "байт"])}`}>
         Найдено связанных источников: {graph.sources?.length ?? 0}; элементов: {cards.length}
     </p>
     {#each warnings as [layer,state]}<p class="origin" title={`${layer}: ${state}`}>{layer === "semantic" ? "Смысловой слой" : layer === "similarity" ? "Близость" : "Слой ссылок"}: {uiLabel("layerState", state).text}</p>{/each}

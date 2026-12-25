@@ -137,6 +137,9 @@
     ".cm-found-gap": { visibility: "hidden" },
     ".cm-panels": { background: "var(--panel-2)", color: "var(--text)" },
     ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--line)" },
+    // Тема окна меняется на ходу, поэтому редактор не объявлен тёмным: всплывающие списки берут цвета окна здесь.
+    ".cm-tooltip": { background: "var(--panel)", color: "var(--text)", border: "1px solid var(--line-2)" },
+    ".cm-tooltip-autocomplete ul li[aria-selected]": { background: "var(--accent-soft)", color: "var(--text)" },
     ".cm-panel.cm-search": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 6px", padding: "6px 30px 6px 10px", fontFamily: "var(--sans)" },
     ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": { margin: "0", fontSize: "11.5px" },
     ".cm-panel.cm-search label": { display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--muted)" },

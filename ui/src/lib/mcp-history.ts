@@ -1,3 +1,4 @@
+import { plural } from "./format";
 import { label as uiLabel } from "./labels";
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Fields = Record<string, Json>;
@@ -32,9 +33,14 @@ export function status(a: Attempt): string {
 }
 export function quantity(a: Attempt): string {
   if (a.result?.unit === "not_applicable") return "Количество не применяется";
-  const units: Record<string, string> = { fragments: "фрагментов", lines: "строк", headings: "заголовков", projects: "проектов", graph_items: "элементов графа" };
+  const units: Record<string, [string, string, string]> = {
+    fragments: ["фрагмент", "фрагмента", "фрагментов"], lines: ["строка", "строки", "строк"], headings: ["заголовок", "заголовка", "заголовков"],
+    projects: ["проект", "проекта", "проектов"], graph_items: ["элемент графа", "элемента графа", "элементов графа"],
+  };
   const count = a.result?.count;
-  return typeof count === "number" ? `${count} ${units[String(a.result?.unit)] ?? "элементов"}` : "Количество неизвестно";
+  if (typeof count !== "number") return "Количество неизвестно";
+  const forms: [string, string, string] = units[String(a.result?.unit)] ?? ["элемент", "элемента", "элементов"];
+  return `${count} ${plural(count, forms)}`;
 }
 export const duration = (ms: number | null) => ms === null ? "Не записано" : `${ms.toLocaleString("ru-RU")} мс`;
 export const localTime = (seconds: number | null) => seconds === null ? "Не записано" : new Date(seconds * 1000).toLocaleString("ru-RU");

@@ -3,6 +3,10 @@ import { builtinModelId, builtinReason, explainProvider, screenFor, sourceOf } f
 import { BarsError } from "./types";
 
 describe("errors", () => {
+  it("String(BarsError) — только сообщение, без «Error: »", () => {
+    expect(String(new BarsError("модель загружается"))).toBe("модель загружается");
+  });
+
   it("источник модели по отпечатку", () => {
     expect(sourceOf("builtin:BAAI/bge-m3")).toBe("builtin");
     expect(sourceOf("remote:text-embedding-3-small")).toBe("remote");

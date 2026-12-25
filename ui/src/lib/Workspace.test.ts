@@ -15,6 +15,8 @@ import { keybindings } from './keybindings.svelte';
 import { treeState } from './tree-state.svelte';
 import { viewKey } from './view-key';
 import { buildTree } from './tree';
+import { appearance } from './appearance.svelte';
+import { emptyAppearance } from './appearance';
 vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), call: vi.fn() }));
 let component: ReturnType<typeof mount> | undefined;
 const project = { path: "C:/А", name: "А", docs_root: "docs", state: "ready" as const, modules: [{ name: "manual", documents: 1 }] };
@@ -390,8 +392,9 @@ it("перенос документной вкладки сохраняет то
   app.viewer = { hit: hit("docs/a.md"), title: "А", text: "# А\n\nТекст", missing: false }; flushSync(); await settle();
   document.querySelector<HTMLButtonElement>('[aria-label="Скрыть структуру"]')!.click(); flushSync();
   const source = document.querySelector('.document .cm-editor');
-  [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === "Панели ▾")!.click(); flushSync();
-  [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === "Активную панель влево")!.click(); flushSync(); await settle();
+  zoneRects();
+  await openFromMenu("Активную панель влево");
+  expect(columns()).toEqual([["search", documentId("docs/a.md")]]);
   expect(document.querySelector('.document .cm-editor')).toBe(source);
   expect(document.querySelector('[title="Показать структуру"]')).not.toBeNull();
 });
@@ -676,4 +679,79 @@ it("крестик внутри «Аудитов» закрывает вклад
   expect(document.querySelector('[data-panel-kind="audits"]')).toBeNull();
   expect(document.activeElement?.getAttribute("role")).toBe("tab");
   expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
+});
+
+/** jsdom раскладку не считает: группа с документом стоит справа, остальные — в центре. */
+function zoneRects() {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const group = this.classList.contains("dv-groupview");
+    const left = group && this.querySelector('[data-workspace-panel^="document:"]') ? 600 : 0;
+    const width = group ? (left ? 400 : 600) : 0, height = group ? 700 : 0;
+    return { left, right: left + width, top: 0, bottom: height, width, height, x: left, y: 0 } as DOMRect;
+  });
+}
+/** Вкладки по колонкам сохранённой раскладки, слева направо. */
+const columns = () => JSON.parse(localStorage.getItem(layoutKey(project.path))!).layout.grid.root.data.map((node: any) => node.data.views as string[]);
+
+it("«влево» из единственной группы с двумя вкладками делит её и ставит активную левее", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openFromMenu("Логи");
+  await openFromMenu("Активную панель влево");
+  expect(columns()).toEqual([["logs"], ["search"]]);
+});
+
+it("из правой зоны «вправо» переносить некуда и колонка не появляется, «влево» переносит вкладку в центр", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md");
+  zoneRects();
+  await openFromMenu("Активную панель вправо");
+  expect(columns()).toEqual([["search"], [documentId("docs/a.md")]]);
+  expect(app.toast?.text).toContain("переносить некуда");
+  await openFromMenu("Активную панель влево");
+  expect(columns()).toEqual([["search", documentId("docs/a.md")]]);
+});
+
+it("«вправо» из центра переносит вкладку в открытую правую зону, а из двух вкладок зоны делит её вправо", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  await openDoc("docs/a.md");
+  await openFromMenu("Логи");
+  zoneRects();
+  await openFromMenu("Активную панель вправо");
+  expect(columns()).toEqual([["search"], [documentId("docs/a.md"), "logs"]]);
+  await openFromMenu("Активную панель вправо");
+  expect(columns()).toEqual([["search"], [documentId("docs/a.md")], ["logs"]]);
+});
+
+it("цветная точка вкладки следует за переносом документа в папку без цвета", async () => {
+  answerRead("А");
+  app.docsRoot = "docs";
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  appearance.data = { folders: { manual: { color: "red", icon: null } }, documents: {} };
+  await openDoc("docs/manual/a.md");
+  const dot = () => document.querySelector<HTMLElement>('[role="tab"] .tab-color')!;
+  expect(dot().hidden).toBe(false);
+  await moved.accept({ project: project.path, from: "docs/manual/a.md", to: "docs/a.md" }); flushSync(); await settle();
+  expect(dot().hidden).toBe(true);
+  appearance.data = emptyAppearance();
+});
+
+it("вкладка из выдачи предлагает «Обновить выдачу», а признак выдачи и слова запроса не пишутся в раскладку", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  app.viewer = { hit: { ...hit("docs/gone.md"), fromSearch: true, terms: { words: ["ранжирование"], phrases: [] } }, title: "Удалён", text: "", missing: true };
+  flushSync(); await settle();
+  const section = document.querySelector('section[data-document-path="docs/gone.md"]')!;
+  expect([...section.querySelectorAll("button")].map(b => b.textContent)).toContain("Обновить выдачу");
+  const saved = localStorage.getItem(layoutKey(project.path))!;
+  expect(saved).not.toContain("fromSearch");
+  expect(saved).not.toContain("ранжирование");
+});
+
+it("слова запроса подсвечены в отрисованном разделе вкладки", async () => {
+  component = mount(Workspace, { target: document.body }); flushSync(); await settle();
+  app.viewer = { hit: { ...hit("docs/a.md"), first_line: 1, last_line: 1, fromSearch: true, terms: { words: ["rerank"], phrases: [] } }, title: "А", text: "Здесь rerank включён", missing: false };
+  flushSync(); await settle();
+  const section = document.querySelector<HTMLElement>('section[data-document-path="docs/a.md"]')!;
+  section.querySelector<HTMLButtonElement>('[aria-label="Исходник / рендер"]')!.click(); flushSync(); await settle(); await settle();
+  expect(section.querySelector("#hit mark")?.textContent).toBe("rerank");
+  editors.discard(editors.get(project.path, "docs/a.md")!);
 });

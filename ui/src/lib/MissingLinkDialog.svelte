@@ -2,7 +2,20 @@
   import { onMount } from "svelte";
   import { followLink } from "./follow-link.svelte";
   let dialog: HTMLDialogElement;
-  onMount(() => dialog.showModal());
+  onMount(() => {
+    const element = dialog;
+    const previous = document.activeElement as HTMLElement | null;
+    element.showModal();
+    // Диалог убирается из DOM без close(): фокус возвращается на открывшую ссылку вручную. Если его уже забрал
+    // открывшийся документ или пользователь, не отнимаем.
+    return () => {
+      element.close?.();
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (previous?.isConnected && (!active || active === document.body || element.contains(active))) previous.focus();
+      });
+    };
+  });
 </script>
 <dialog bind:this={dialog} aria-label="Создать документ по ссылке" oncancel={(e) => { e.preventDefault(); if (!followLink.busy) followLink.pending = null; }}>
   <h2>Документа пока нет</h2>

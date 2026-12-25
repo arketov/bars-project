@@ -50,7 +50,19 @@
   }
   async function save() { saving = true; error = ''; try { await keybindings.save($state.snapshot(draft), revision, recovery); resetDraft(); } catch (e) { error = e instanceof Error ? e.message : String(e); } finally { saving = false; } }
   onDestroy(() => { keybindings.recording = false; });
+  const SAVE: Binding = { code: 'KeyS', modifiers: [platform === 'macos' ? 'Meta' : 'Control'] };
+  let saveButton = $state<HTMLButtonElement>();
+  // Страница живёт только на экране настроек, рабочая область под ним inert: клавиша своя при любом фокусе.
+  function saveKey(event: KeyboardEvent) {
+    const pressed = fromEvent(event);
+    if (event.defaultPrevented || !pressed || signature(pressed) !== signature(SAVE)) return;
+    event.preventDefault();
+    // Нажатие самой кнопки: у клавиши те же условия, включая выключенную на время чтения форму настроек.
+    if (!event.repeat && !document.querySelector('dialog[open]')) saveButton?.click();
+  }
 </script>
+
+<svelte:window onkeydown={saveKey} />
 
 <section aria-label="Сочетания клавиш" class="keybindings">
   <h1>Сочетания клавиш</h1>
@@ -68,7 +80,7 @@
     {#each problems as problem}<p role="alert">{problem}</p>{/each}
     {#if error}<p role="alert">{error}</p>{/if}
   </div>
-  <div class="actions"><button onclick={() => resetOpen = true}>Сбросить все</button><button onclick={resetDraft}>Отменить / загрузить актуальные</button><button disabled={!dirty || saving || !!problems.length || stale || !keybindings.available || !!keybindings.snapshot.error && recovery === null} onclick={save}>{saving ? 'Сохраняю…' : 'Сохранить сочетания'}</button>{#if edited}<span role="status">Изменения не сохранены</span>{/if}</div>
+  <div class="actions"><button onclick={() => resetOpen = true}>Сбросить все</button><button onclick={resetDraft}>Отменить / загрузить актуальные</button><button bind:this={saveButton} title={label(SAVE)} disabled={!dirty || saving || !!problems.length || stale || !keybindings.available || !!keybindings.snapshot.error && recovery === null} onclick={save}>{saving ? 'Сохраняю…' : 'Сохранить сочетания'}</button>{#if edited}<span role="status">Изменения не сохранены</span>{/if}</div>
   </div>
 </section>
 {#if editing}
@@ -86,5 +98,5 @@
   function modal(node: HTMLDialogElement) { const previous = document.activeElement as HTMLElement | null; node.removeAttribute('open'); node.showModal(); node.querySelector<HTMLElement>('button')?.focus(); return { destroy() { node.close(); if (previous?.isConnected) previous.focus(); } }; }
 </script>
 <style>
-  .keybindings { font-size:var(--fs-sm); container-type:inline-size; min-width:0; } p { color:var(--muted); } [role=alert] { color:var(--bad); } .filters,.actions,.buttons { display:flex; gap:6px; flex-wrap:wrap; align-items:center; } .filters { margin-bottom:12px; } input,select,button { font:inherit; max-width:100%; min-width:0; box-sizing:border-box; } input:not([type=checkbox]),select,button { padding:5px 9px; border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--panel-2); color:var(--text); } button:hover:not(:disabled) { border-color:var(--faint); } .binding-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.7fr) minmax(0,1fr); gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); } small { display:block; color:var(--muted); margin-top:4px; } .savebox { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line); margin-top:14px; padding:10px 0; } .messages { max-height:20vh; overflow:auto; } .messages p { margin:0 0 6px; } dialog { position:fixed; margin:auto; max-width:min(500px,90vw); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:var(--r-md); padding:18px; } dialog::backdrop { background:#0005; } @container(max-width:600px) { .binding-row { grid-template-columns:1fr; } }
+  .keybindings { font-size:var(--fs-sm); container-type:inline-size; min-width:0; } p { color:var(--muted); } [role=alert] { color:var(--bad); } .filters,.actions,.buttons { display:flex; gap:6px; flex-wrap:wrap; align-items:center; } .filters { margin-bottom:12px; } .filters label { display:inline-flex; gap:6px; align-items:center; } .filters input:not([type=checkbox]) { width:26ch; } input,select,button { font:inherit; max-width:100%; min-width:0; box-sizing:border-box; } input:not([type=checkbox]),select,button { padding:5px 9px; border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--panel-2); color:var(--text); } button:hover:not(:disabled) { border-color:var(--faint); } button:disabled { color:var(--muted); opacity:.5; cursor:default; } .binding-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.7fr) minmax(0,1fr); gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); } small { display:block; color:var(--muted); margin-top:4px; } .savebox { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line); margin-top:14px; padding:10px 0; } .messages { max-height:20vh; overflow:auto; } .messages p { margin:0 0 6px; } dialog { position:fixed; margin:auto; max-width:min(500px,90vw); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:var(--r-md); padding:18px; } dialog::backdrop { background:#0005; } @container(max-width:600px) { .binding-row { grid-template-columns:1fr; } }
 </style>

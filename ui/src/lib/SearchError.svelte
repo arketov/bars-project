@@ -5,7 +5,8 @@
   import { builtinModelId, screenFor, sourceOf } from "./errors";
   import type { BarsError } from "./types";
 
-  let { error, oncancel }: { error: BarsError; oncancel: () => void } = $props();
+  /** `onretry` — перед повторным поиском: он уберёт баннер вместе с нажатой кнопкой, и фокусу нужна новая цель. */
+  let { error, oncancel, onretry }: { error: BarsError; oncancel: () => void; onretry: () => void } = $props();
 
   const screen = $derived(screenFor(error, sourceOf(app.status?.model.settings)));
   const modelId = $derived(builtinModelId(app.status?.model.settings));
@@ -19,6 +20,7 @@
 
   /** «Скачать»: запускает `model_download` для модели проекта, а не повторяет поиск; дальше окно само показывает ход. */
   async function download(): Promise<void> {
+    onretry();
     if (!modelId) { await app.search(); return; }
     try {
       await call("model_download", { id: modelId });
@@ -27,6 +29,11 @@
       return;
     }
     await app.search();
+  }
+
+  function searchAgain(run: () => Promise<void>): void {
+    onretry();
+    void run();
   }
 
   async function copyDetails(): Promise<void> {
@@ -41,11 +48,11 @@
 
 <Banner kind={screen.kind === "loading" ? "acc" : "bad"} title={screen.title} text={screen.hint}>
   {#if screen.kind === "loading"}
-    <button class="ghost sm" onclick={() => app.search()}>Повторить сейчас</button>
+    <button class="ghost sm" onclick={() => searchAgain(() => app.search())}>Повторить сейчас</button>
     <button class="ghost sm" onclick={oncancel}>Отменить</button>
   {:else if screen.kind === "provider"}
     <button class="btn sm" onclick={() => app.openSettings("models")}>Открыть настройки</button>
-    <button class="ghost sm" onclick={() => app.retryModelSearch()}>Повторить</button>
+    <button class="ghost sm" onclick={() => searchAgain(() => app.retryModelSearch())}>Повторить</button>
   {:else if screen.kind === "builtin" && screen.reason === "network"}
     <button class="btn sm" onclick={download}>Скачать снова</button>
     <button class="ghost sm" onclick={() => app.openSettings("models")}>Выбрать другую модель</button>
@@ -57,13 +64,13 @@
   {:else if screen.kind === "builtin" && screen.reason === "out_of_memory"}
     <button class="btn sm" onclick={() => app.openSettings("models")}>Выбрать устройство</button>
     <button class="ghost sm" onclick={() => app.openSettings("models")}>Выбрать другую модель</button>
-    <button class="ghost sm" onclick={() => app.retryModelSearch()}>Повторить</button>
+    <button class="ghost sm" onclick={() => searchAgain(() => app.retryModelSearch())}>Повторить</button>
   {:else if screen.kind === "builtin"}
-    <button class="btn sm" onclick={() => app.retryModelSearch()}>Повторить</button>
+    <button class="btn sm" onclick={() => searchAgain(() => app.retryModelSearch())}>Повторить</button>
     <button class="ghost sm" onclick={() => app.openSettings("models")}>Выбрать другую модель</button>
     <button class="ghost sm" onclick={copyDetails}>Скопировать подробности</button>
   {:else}
-    <button class="ghost sm" onclick={() => app.retryModelSearch()}>Повторить</button>
+    <button class="ghost sm" onclick={() => searchAgain(() => app.retryModelSearch())}>Повторить</button>
     {#if error.kind !== "invalid_params"}
       <button class="ghost sm" onclick={() => app.openSettings("logs")}>Открыть журнал</button>
     {/if}

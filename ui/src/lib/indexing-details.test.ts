@@ -29,6 +29,58 @@ afterEach(async () => {
   document.body.replaceChildren(); app.stop(); invoke.mockReset(); vi.restoreAllMocks();
 });
 
+const job = () => ({ ...project, project: project.path, kind: "check" as const, priority: "explicit" as const, docs_done: 2, docs_total: 10, chunks_done: 3, chunks_per_second: 1, elapsed_seconds: 2, current_file: null, embed_device: "cpu" as const, attempt: 0 });
+const issues = (last_error: string | null, files: string[] = []) => ({ project: project.path, name: project.name, files: files.map(path => ({ path, reason: "не UTF-8", stage: "read" as const, attempts: 1, previous_version: true })), last_error, rebuild_not_applied: false });
+const hasButton = (name: string) => [...document.querySelectorAll("button")].some(b => b.textContent?.trim() === name);
+
+it("без кнопки «Проверить сейчас» на неё не ссылается: при ошибке советует «Повторить»", async () => {
+  app.indexingHistory = events([]);
+  invoke.mockResolvedValue(events([]));
+  app.activity!.problems = [issues("Удаление не завершено")];
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  await settle();
+  expect(document.body.textContent).not.toContain("Проверить сейчас");
+  expect(document.body.textContent).toContain("нажмите «Повторить»");
+  expect(hasButton("Повторить")).toBe(true);
+});
+
+it("пока задание идёт, не упоминает «Проверить сейчас» под списком документов", () => {
+  app.activity!.running = job();
+  app.activity!.documents = [{ project: project.path, total: 1, waiting: 1, queued: 0, indexing: 0, error: 0, documents: [{ path: "docs/a.md", state: "waiting", source: "edit", due_in: 5, error: null }] }];
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  expect(document.body.textContent).toContain("Документ после правки ждёт паузу");
+  expect(document.body.textContent).not.toContain("не ждёт паузы");
+});
+
+it("в простое без ошибок есть и кнопка «Проверить сейчас», и совет нажать её", async () => {
+  invoke.mockResolvedValue(events([])); app.openIndexing(); await settle();
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  expect(hasButton("Проверить сейчас")).toBe(true);
+  expect(document.body.textContent).toContain("нажмите «Проверить сейчас»");
+});
+
+it.each([["без общей ошибки", null], ["с ошибкой прошлого прохода", "Модель недоступна"]])("во время задания баннер ошибок %s не объявляет обновление законченным", (_, last_error) => {
+  app.activity!.running = job();
+  app.activity!.problems = [issues(last_error, ["docs/a.md"])];
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  expect(document.body.textContent).toContain("Ошибок в документах: 1");
+  expect(document.body.textContent).toContain("Предыдущие версии документов с ошибками сохранены");
+  expect(document.body.textContent).not.toContain("Обновление завершено");
+  expect(document.body.textContent).not.toContain("Проверка остановлена");
+});
+
+it("после исчезновения «Остановить» фокус переходит на название проекта", async () => {
+  app.activity!.running = job();
+  component = mount(IndexingPage, { target: document.body }); flushSync();
+  const stop = [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Остановить")!;
+  stop.focus();
+  expect(document.activeElement).toBe(stop);
+  // Опрос заменяет снимок целиком, как в приложении.
+  app.activity = { paused: false, running: null, queue: [], problems: [] };
+  flushSync(); await settle();
+  expect(document.activeElement).toBe(document.querySelector("h1"));
+});
+
 it("renders running and queued jobs of the same project without duplicate keys", () => {
   app.activity!.running = { ...project, project: project.path, kind: "check", priority: "explicit", docs_done: 2, docs_total: 10, chunks_done: 3, chunks_per_second: 1, elapsed_seconds: 2, current_file: null, embed_device: "cpu", attempt: 0 };
   app.activity!.queue = [{ project: project.path, name: project.name, kind: "files", priority: "watch", files: 1 }];

@@ -27,6 +27,7 @@
     scoreKindChanged,
     type TopicCheck,
     type TopicFilter,
+    type TopicStatus,
     type TopicSummary,
   } from "./new-topics";
   import TopicConfirm from "./TopicConfirm.svelte";
@@ -48,6 +49,13 @@
   let backButton: HTMLButtonElement | undefined = $state();
   let renameButton: HTMLButtonElement | undefined = $state();
   let renameInput: HTMLInputElement | undefined = $state();
+  let barEl: HTMLDivElement | undefined = $state();
+  let checkButton: HTMLButtonElement | undefined = $state();
+  let mergeButton: HTMLButtonElement | undefined = $state();
+
+  type FocusTarget = () => HTMLElement | null | undefined;
+  const barButton: FocusTarget = () => barEl?.querySelector<HTMLButtonElement>("button");
+  const firstRow: FocusTarget = () => listEl?.querySelector<HTMLElement>("[data-new-topic-id]");
 
   const activeTopics = $derived(store.topics.filter(isActive));
   const batchRunning = $derived(store.batch !== null);
@@ -113,17 +121,58 @@
     }
   }
 
+  /**
+   * Действие выключает или заменяет нажатую кнопку, и фокус падает на страницу: он ставится на первую доступную цель.
+   * Уведённый пользователем в другое место не отнимается.
+   */
+  async function refocus(pressed: Element | null | undefined, ...targets: FocusTarget[]) {
+    await tick();
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== pressed) return;
+    // Без прокрутки: за время долгой проверки читающий мог уйти по карточке вниз.
+    targets.map((target) => target()).find((element) => element?.isConnected && !element.matches(":disabled"))?.focus({ preventScroll: true });
+  }
+
+  async function check(pressed: HTMLElement, id: number, expand = false) {
+    await store.check(id, expand);
+    await refocus(pressed, () => pressed);
+  }
+
+  async function checkAll(pressed: HTMLElement) {
+    const run = store.checkAll();
+    // «Проверить все» заменяется на «Остановить», а после пакета — обратно.
+    await refocus(pressed, barButton);
+    await run;
+    await refocus(null, barButton, firstRow);
+  }
+
+  async function decide(pressed: HTMLElement, id: number, status: Extract<TopicStatus, "open" | "resolved">) {
+    await store.setStatus(id, status);
+    await refocus(pressed, () => pressed, () => checkButton);
+  }
+
+  async function collect(pressed: HTMLElement, enabled: boolean) {
+    await store.setEnabled(enabled);
+    await refocus(pressed, () => pressed, barButton, firstRow);
+  }
+
   async function confirmed() {
     const action = confirm;
+    // Успешное объединение обнуляет выбор и выключает кнопку, открывшую подтверждение.
+    const opener = mergeButton;
+    let merged = false;
     let removed = false;
     if (action === "delete" && detail) {
       removed = await store.remove(detail.id);
     } else if (action === "clear") {
       removed = await store.clear();
     } else if (action === "merge" && detail) {
-      if (await store.merge(detail.id, Number(mergeSource))) mergeSource = "";
+      merged = await store.merge(detail.id, Number(mergeSource));
+      if (merged) mergeSource = "";
     }
     confirm = null;
+    // Карточка остаётся открытой: строку темы в списке может скрывать фильтр или узкая панель.
+    if (merged) await refocus(opener, () => checkButton, () => renameButton, () => renameInput);
     if (!removed) return;
     cardOpen = false;
     // Кнопка, открывшая подтверждение, исчезла или выключена: фокус — на первую тему, в пустом списке — на его управление.
@@ -203,19 +252,19 @@
 <div class="topics" class:card-open={cardOpen}>
   <div class="pane list">
     <header>
-      <div class="bar">
+      <div class="bar" bind:this={barEl}>
         {#if store.batch}
           <span class="progress" role="status" aria-live="polite">Проверяется {Math.min(store.batch.done + 1, store.batch.total)} из {store.batch.total}</span>
           <button class="ghost sm" disabled={store.batch.cancelled} onclick={() => store.cancelBatch()}>{store.batch.cancelled ? "Останавливаем…" : "Остановить"}</button>
         {:else}
-          <button class="btn sm" disabled={!activeTopics.length || store.busy || !!store.error} onclick={() => store.checkAll()}>Проверить все</button>
+          <button class="btn sm" disabled={!activeTopics.length || store.busy || !!store.error} onclick={(event) => checkAll(event.currentTarget)}>Проверить все</button>
         {/if}
       </div>
     </header>
 
     {#if store.list && !store.list.enabled}
       <Banner kind="warn" title="Сбор новых тем выключен" text="Сохранённые темы доступны, новые не добавляются.">
-        <button class="ghost sm" disabled={store.busy} onclick={() => store.setEnabled(true)}>Включить сбор</button>
+        <button class="ghost sm" disabled={store.busy} onclick={(event) => collect(event.currentTarget, true)}>Включить сбор</button>
       </Banner>
     {/if}
     {#if store.list && store.list.losses > 0}
@@ -271,7 +320,7 @@
     <details class="manage">
       <summary>Управление списком</summary>
       <label class="collect">
-        <input type="checkbox" checked={store.list?.enabled ?? false} disabled={!store.list || store.busy} onchange={(event) => store.setEnabled(event.currentTarget.checked)} />
+        <input type="checkbox" checked={store.list?.enabled ?? false} disabled={!store.list || store.busy} onchange={(event) => collect(event.currentTarget, event.currentTarget.checked)} />
         Собирать новые темы этого проекта
       </label>
       {#if store.list?.store_path}
@@ -319,9 +368,9 @@
       {/if}
 
       <div class="actions">
-        <button class="btn" disabled={checking} onclick={() => store.check(detail.id)}>Проверить знания</button>
+        <button class="btn" bind:this={checkButton} disabled={checking} onclick={(event) => check(event.currentTarget, detail.id)}>Проверить знания</button>
         {#if canExpand}
-          <button class="ghost" disabled={checking} title="Явно искать по всему проекту, а не в исходной области" onclick={() => store.check(detail.id, true)}>Проверить по всему проекту</button>
+          <button class="ghost" disabled={checking} title="Явно искать по всему проекту, а не в исходной области" onclick={(event) => check(event.currentTarget, detail.id, true)}>Проверить по всему проекту</button>
         {/if}
         <button class="ghost danger" disabled={store.busy} onclick={() => (confirm = "delete")}>Удалить…</button>
       </div>
@@ -339,7 +388,7 @@
               {/each}
             </select>
           </label>
-          <button class="ghost" disabled={!mergeSource || store.busy || checking || !!store.batch} onclick={() => (confirm = "merge")}>Объединить темы</button>
+          <button class="ghost" bind:this={mergeButton} disabled={!mergeSource || store.busy || checking || !!store.batch} onclick={() => (confirm = "merge")}>Объединить темы</button>
         </details>
       {/if}
       {#each detail.variants_list as variant (variant.id)}
@@ -356,8 +405,8 @@
         {@render checkBlock(latest, "Проверка знаний", false)}
         {#if decisionNeeded}
           <div class="actions decision">
-            <button class="btn" disabled={store.busy} onclick={() => store.setStatus(detail.id, "resolved")}>Знаний достаточно</button>
-            <button class="ghost" disabled={store.busy} onclick={() => store.setStatus(detail.id, "open")}>Всё ещё не хватает</button>
+            <button class="btn" disabled={store.busy} onclick={(event) => decide(event.currentTarget, detail.id, "resolved")}>Знаний достаточно</button>
+            <button class="ghost" disabled={store.busy} onclick={(event) => decide(event.currentTarget, detail.id, "open")}>Всё ещё не хватает</button>
           </div>
         {/if}
         {#if previous}
@@ -374,7 +423,7 @@
       {/if}
       {#if detail.status === "resolved"}
         <div class="actions decision">
-          <button class="ghost" disabled={store.busy} onclick={() => store.setStatus(detail.id, "open")}>Всё ещё не хватает</button>
+          <button class="ghost" disabled={store.busy} onclick={(event) => decide(event.currentTarget, detail.id, "open")}>Всё ещё не хватает</button>
         </div>
       {/if}
     {/if}
@@ -422,7 +471,7 @@
   .finder { display: flex; gap: 8px; margin-bottom: 8px; }
   .finder input, .finder select, .rename input { border: 1px solid var(--line); background: var(--panel-2); border-radius: var(--r-md); padding: 7px 10px; outline: none; min-width: 0; }
   .finder input { flex: 1; }
-  .finder select { max-width: 48%; font-size: var(--fs-sm); }
+  .finder select { flex: none; font-size: var(--fs-sm); }
   .finder input:focus, .finder select:focus, .rename input:focus { border-color: var(--accent); background: var(--panel); }
   .rows { flex: 1; min-height: 0; overflow-y: auto; }
   .topic { display: block; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; padding: 11px 12px; margin: 2px 0; border-radius: var(--r-lg); }

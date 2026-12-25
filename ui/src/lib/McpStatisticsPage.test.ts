@@ -139,3 +139,27 @@ describe("Формат подробностей", () => {
     const date = new Date(2026, 9, 18, 15, 30); expect(periodBounds("today", date).from).toBe(new Date(2026, 9, 18).getTime()/1000);
   });
 });
+
+describe("Фокус после запроса", () => {
+  // jsdom не снимает фокус с выключенной кнопки: blur() до перерисовки повторяет браузер.
+  const press = (b: HTMLElement) => { b.focus(); b.click(); b.blur(); flushSync(); };
+  it("«Обновить» возвращает фокус себе", async () => {
+    read.mockResolvedValue(historyPage()); const h = show(); await settle();
+    const refresh = button(h, "Обновить"); press(refresh); await settle();
+    expect(document.activeElement).toBe(refresh);
+  });
+  it("после последней страницы «Ещё 50» фокус на заголовке списка", async () => {
+    const cursor = { started: 5, id: 1, ceiling: 2, generation: 0, from: 1, to: 100, filter_key: "scope" };
+    read.mockResolvedValueOnce(historyPage([attempt(2)], { next: cursor })).mockResolvedValueOnce(historyPage([attempt(1)]));
+    const h = show(); await settle(); press(button(h, "Ещё 50")); await settle();
+    expect(document.activeElement?.id).toBe("mcp-list-title");
+  });
+  it("после очистки фокус на «Очистить всю историю», после переключения — на флажке", async () => {
+    read.mockResolvedValue(historyPage()); control.mockResolvedValue(undefined); const h = show(); await settle();
+    button(h, "Очистить всю историю").click(); await settle();
+    press(button(h, "Удалить всю историю")); await settle();
+    expect(document.activeElement).toBe(button(h, "Очистить всю историю"));
+    const enabled = h.querySelector<HTMLInputElement>(".policy input")!; press(enabled); await settle();
+    expect(document.activeElement).toBe(enabled);
+  });
+});

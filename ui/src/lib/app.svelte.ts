@@ -616,7 +616,8 @@ class App {
       this.selectionView = wt;
     }
     this.selected = toggle(tree, this.selected, path, checked);
-    if (this.selected.size === 0) this.selectionHint = null;
+    // Пустой выбор — поиск по всему проекту, а не по виду, в котором сняли последнюю галочку.
+    if (this.selected.size === 0) this.clearSelection();
     else if (this.selectionView !== null) this.selectionHint ??= "Поиск идёт по одному виду";
   }
 

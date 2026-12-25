@@ -272,6 +272,8 @@ export class BarsError extends Error {
     readonly data: { percent?: number; reason?: string } | null = null,
   ) {
     super(message);
+    // Пустое имя: `String(e)` на экранах даёт само сообщение, без префикса «Error: ».
+    this.name = "";
   }
 }
 

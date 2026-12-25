@@ -88,6 +88,11 @@
     field?.focus();
     void app.search();
   }
+  /** Действие в выдаче заменяет её вместе с нажатой кнопкой: фокус заранее уходит в поле запроса. */
+  function viaField(run: () => unknown) {
+    field?.focus();
+    void run();
+  }
   async function markMissing() {
     await app.markMissing();
     await tick();
@@ -161,7 +166,7 @@
     {#if fromGraph}
       <div class="graph-scope" role="status" aria-label="Область из графа">
         <span>Область из графа: <b>{fromGraph.documents} {plural(fromGraph.documents, ["документ", "документа", "документов"])}</b>{#if fromGraph.skipped} · {fromGraph.skipped} исключено: удалены или вне проекта{/if}</span>
-        <button class="link" onclick={() => graphScope.restore()}>Вернуть прежнюю область</button>
+        <button class="link" onclick={() => viaField(() => graphScope.restore())}>Вернуть прежнюю область</button>
       </div>
     {/if}
     <div class="ask">
@@ -204,7 +209,7 @@
         {#if operators.length}
           <span>Понято как:</span>
           {#each operators as token (token.start)}
-            <span class="chip {token.kind}">{CHIP_LABEL[token.kind]}: {token.value} <button aria-label="Убрать из запроса" title="Убрать из запроса" onclick={() => void app.searchAs(dropToken(app.query, token))}>×</button></span>
+            <span class="chip {token.kind}">{CHIP_LABEL[token.kind]}: {token.value} <button aria-label="Убрать из запроса" title="Убрать из запроса" onclick={() => viaField(() => app.searchAs(dropToken(app.query, token)))}>×</button></span>
           {/each}
           <span class="sp"></span><span>Остальное — слова вопроса</span>
         {:else}
@@ -226,7 +231,7 @@
               <button onclick={() => step(-1)} aria-label="Меньше">−</button><b>{app.shownCount}</b><button onclick={() => step(1)} aria-label="Больше">+</button>
             </span>
             {#if app.count !== null}
-              <button class="link reset" onclick={() => (app.count = null)}>по умолчанию</button>
+              <button class="link reset" onclick={() => viaField(() => (app.count = null))}>по умолчанию</button>
             {/if}
           </div>
           <label class="toggle"><input type="checkbox" checked={app.showScores} onchange={(event) => app.setShowScores(event.currentTarget.checked)} /> показать баллы</label>
@@ -267,13 +272,13 @@
                 title="Загружается модель поиска"
                 text="Поиск подождёт её — обычно несколько секунд, самое долгое — 20. Если не дождётся, найдёт по словам и скажет об этом."
               >
-                <button class="ghost sm" onclick={() => app.searchWords()}>Искать по словам сейчас</button>
+                <button class="ghost sm" onclick={() => viaField(() => app.searchWords())}>Искать по словам сейчас</button>
               </Banner>
             </div>
             <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
           {/if}
         {:else if app.searchError}
-          <SearchError error={app.searchError} oncancel={cancel} />
+          <SearchError error={app.searchError} oncancel={cancel} onretry={() => field?.focus()} />
         {:else if app.searchCancelled}
           <p class="start muted"><span role="status">Поиск отменён</span> <button class="ghost sm" disabled={!app.query.trim()} onclick={retry}>Повторить</button></p>
         {:else if results}
@@ -283,7 +288,7 @@
               title="Результаты только по словам запроса"
               text="Модель поиска не успела загрузиться, поэтому смысл вопроса не учтён: порядок мог бы быть точнее. Операторы работают."
             >
-              <button class="ghost sm" onclick={() => app.search()}>Повторить с моделью</button>
+              <button class="ghost sm" onclick={() => viaField(() => app.search())}>Повторить с моделью</button>
             </Banner>
           {/if}
           {#if results.rerank_error}
@@ -292,7 +297,7 @@
               title="Оценка моделью не выполнена — порядок по близости"
               text="Результаты отсортированы по близости по смыслу, порог для них другой. Причина: {results.rerank_error.replace(/\.$/, '')}."
             >
-              <button class="ghost sm" onclick={() => app.search()}>Повторить оценку моделью</button>
+              <button class="ghost sm" onclick={() => viaField(() => app.search())}>Повторить оценку моделью</button>
               <button class="ghost sm" onclick={() => app.openSettings("models")}>Открыть настройки</button>
             </Banner>
           {/if}
@@ -332,9 +337,9 @@
                 <li>Переформулируйте запрос: назовите термин, как он записан в документах.</li>
               </ul>
               <div class="acts">
-                {#if emptyHasPhrase}<button class="ghost" onclick={() => app.searchAs(withoutOperators(app.searchedQuery, ["phrase"]))}>Без кавычек</button>{/if}
-                {#if emptyHasExclude}<button class="ghost" onclick={() => app.searchAs(withoutOperators(app.searchedQuery, ["exclude"]))}>Без исключения</button>{/if}
-                {#if touched.length || emptyHasPath}<button class="ghost" onclick={wholeProject}>Весь проект</button>{/if}
+                {#if emptyHasPhrase}<button class="ghost" onclick={() => viaField(() => app.searchAs(withoutOperators(app.searchedQuery, ["phrase"])))}>Без кавычек</button>{/if}
+                {#if emptyHasExclude}<button class="ghost" onclick={() => viaField(() => app.searchAs(withoutOperators(app.searchedQuery, ["exclude"])))}>Без исключения</button>{/if}
+                {#if touched.length || emptyHasPath}<button class="ghost" onclick={() => viaField(wholeProject)}>Весь проект</button>{/if}
               </div>
               {#if app.showScores}
                 <p class="muted applied">Применено: порог {decimal(results.applied.min_score)} · {ranBy} · {app.elapsedMs} мс</p>

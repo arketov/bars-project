@@ -165,6 +165,16 @@ it("worktree, которого больше нет, снимает выбор в
   expect(app.selected.size).toBe(0);
 });
 
+it("снятая последняя галочка в worktree возвращает поиск ко всему проекту", async () => {
+  app.wtTrees = { quorum: app.tree };
+  app.toggleNode("features", true, "quorum");
+  app.toggleNode("features", false, "quorum");
+  expect([app.selected.size, app.selectionView, app.selectionHint]).toEqual([0, null, null]);
+  app.query = "кворум";
+  await app.search();
+  expect(api.call.mock.calls.filter(([method]) => method === "search").at(-1)![1]).not.toHaveProperty("wt");
+});
+
 it("документ, которого нет в основном checkout, рисуется в дереве worktree без ошибки", async () => {
   const own = [...docs, { path: "docs/features/new.md", module: "features", title: "Новый", chunks: 1 }];
   api.call.mockImplementation(async (method: string) => method === "tree" ? { docs_root: "docs", documents: own } : { accepted: true });

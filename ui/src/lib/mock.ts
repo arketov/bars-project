@@ -162,6 +162,10 @@ function topicStore() {
   return topicsState;
 }
 const topicSummary = (t: TopicDetail) => { const { variants_list: _v, checks: _c, ...summary } = t; return summary; };
+/** Решение и переименование не устаревают актуальную проверку (как хранилище воркера); вызывается до роста ревизии. */
+function keepChecksCurrent(topic: TopicDetail) {
+  topic.checks = topic.checks.map((c) => (c.topic_revision === topic.revision ? { ...c, topic_revision: c.topic_revision + 1 } : c));
+}
 function topicFor(params: Record<string, unknown>, expected = true): TopicDetail {
   const topic = topicStore().topics.find((item) => item.id === Number(params.id));
   if (!topic || (expected && Number(params.revision) !== topic.revision)) throw new BarsError("тема изменилась или удалена: обновите список", "stale_ref", -32012);
@@ -252,18 +256,21 @@ async function topicsCall(method: string, params: Record<string, unknown>): Prom
       const found = topic.id !== 1 || Boolean(params.expand);
       const check: TopicCheck = { id: topic.checks.length + 100, topic_revision: topic.revision, at: Math.floor(Date.now() / 1000), expanded: Boolean(params.expand), model: "builtin:BAAI/bge-m3", params: '{"min_score":0.3,"results":5}', conclusive: true, results: topic.variants_list.map((v) => ({ variant_id: v.id, scope: params.expand ? "project" : v.scope, outcome: found ? "found" : "empty", hits: found ? [TOPIC_HIT] : [] })) };
       topic.checks = [check, ...topic.checks].slice(0, 2);
-      if (found && topic.status === "open") { topic.status = "materials_found"; topic.revision += 1; }
+      // Переход сделала сама проверка: она относится уже к новой ревизии (как хранилище воркера).
+      if (found && topic.status === "open") { topic.status = "materials_found"; check.topic_revision = ++topic.revision; }
       return clone(topic);
     }
     case "new_topics_set_status": {
       const topic = topicFor(params);
       topic.status = String(params.status) as TopicStatus;
       topic.resolved_at = topic.status === "resolved" ? Math.floor(Date.now() / 1000) : topic.resolved_at;
+      keepChecksCurrent(topic);
       return { revision: ++topic.revision };
     }
     case "new_topics_rename": {
       const topic = topicFor(params);
       topic.title = String(params.title);
+      keepChecksCurrent(topic);
       return { revision: ++topic.revision };
     }
     case "new_topics_delete": {

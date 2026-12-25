@@ -78,6 +78,10 @@ class GraphScope {
       app.selected = p.selected;
     }
     app.query = p.query;
+    // Отмена, ошибка и идущий поиск временной области не должны ни заслонить, ни перезаписать прежнюю выдачу.
+    app.cancelSearch();
+    app.searchCancelled = false;
+    app.searchError = null;
     app.results = p.results;
     app.displayed = p.displayed;
     app.searchedQuery = p.searchedQuery;

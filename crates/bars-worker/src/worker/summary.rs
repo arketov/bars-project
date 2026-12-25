@@ -55,6 +55,18 @@ impl Worker {
                 .unwrap_or_default()
         };
 
+        // Пауза очереди пользователем (не путать с документами, ждущими паузы в правках): проект
+        // идущего или первого ждущего задания. Здесь не держится ни один замок воркера.
+        let held = self
+            .is_paused()
+            .then(|| {
+                progress
+                    .as_ref()
+                    .map(|progress| &progress.project)
+                    .or_else(|| queued.first().map(|job| &job.project))
+            })
+            .flatten();
+
         let waiting: usize = queued.iter().map(|job| job.files.max(1)).sum();
         let documents: Vec<_> = {
             let docs = lock(&self.inner.docs);
@@ -64,7 +76,12 @@ impl Worker {
                 .collect()
         };
         let paused: usize = documents.iter().map(|(_, counts)| counts.waiting).sum();
-        let indexing = if let Some(progress) = &progress {
+        let indexing = if let Some(project) = held {
+            Some(Line {
+                text: format!("Индексация на паузе: {}", name_of(project)),
+                project: project.display().to_string(),
+            })
+        } else if let Some(progress) = &progress {
             let percent = percent(progress.docs_done, progress.docs_total);
             let text = match percent {
                 Some(percent) => {
@@ -132,6 +149,7 @@ impl Worker {
         } else {
             Health::Idle
         };
+        let mark = if held.is_some() { " на паузе" } else { "" };
         let mut tooltip = match (health, &progress, &attention) {
             (Health::Attention, _, Some(line)) => format!("bars · нужно внимание: {}", line.text),
             (Health::Busy, Some(progress), _) => {
@@ -139,11 +157,14 @@ impl Worker {
                     .map(|percent| format!(" {percent} %"))
                     .unwrap_or_default();
                 format!(
-                    "bars · {}{percent}, ждут {waiting}",
+                    "bars · {}{mark}{percent}, ждут {waiting}",
                     name_of(&progress.project)
                 )
             }
-            (Health::Busy, None, _) if waiting > 0 => format!("bars · в очереди {waiting}"),
+            (Health::Busy, None, _) if waiting > 0 => held.map_or_else(
+                || format!("bars · в очереди {waiting}"),
+                |project| format!("bars · {} на паузе, ждут {waiting}", name_of(project)),
+            ),
             (Health::Busy, None, _) if paused == 0 => indexing.as_ref().map_or_else(
                 || "bars".to_string(),
                 |line| format!("bars · {}", line.text),

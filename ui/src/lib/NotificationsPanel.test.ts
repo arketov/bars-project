@@ -101,3 +101,18 @@ it("вариант модели подписан по-русски, у внеш�
   target.querySelector("button")!.click(); await tick(); flushSync();
   expect([...target.querySelectorAll(".variant")].map(node => node.textContent!.trim())).toEqual(["· встроенная · GPU, если доступен", "· встроенная · только CPU", "· локальный адрес"]);
 });
+
+it("у проверки файлов не пишет «Сохранён прежний индекс», у неприменённой переиндексации пишет", async () => {
+  const operation = { id: 1, state: "success", source: "explicit", started_at: "2026-10-18T10:00:00Z", finished_at: "2026-10-18T10:00:01Z", target_available: true, error: null, report: { added: 0, changed: 0, removed: 0, unchanged: 1, problems: 0, index_applied: false } };
+  app.notifications = ["scan", "rebuild"].map(kind => ({ id: kind, title: kind, text: "Итог", active: false, bad: false, unread: false, percent: null, operation: { ...operation, kind } as never }));
+  const target = document.createElement("div"); document.body.append(target);
+  components.push(mount(Notifications, { target })); flushSync();
+  target.querySelector("button")!.click(); await tick(); flushSync();
+  for (const button of [...target.querySelectorAll<HTMLButtonElement>("button.details")].filter(b => b.textContent === "Подробнее")) {
+    button.click(); flushSync();
+    const details = target.querySelector(".operation-details")!.textContent!;
+    const scan = button.closest("article")!.querySelector(".heading b")!.textContent === "scan";
+    expect(details).toContain(scan ? "Проверка файлов не изменяет индекс" : "Сохранён прежний индекс");
+    if (scan) expect(details).not.toContain("Сохранён прежний индекс");
+  }
+});

@@ -92,10 +92,11 @@ it("после первой правки на месте подписи оста
 });
 
 it("чтение того же текста с диска не снимает найденный отрывок", () => {
-  hits.set("hit", { first: 2, last: 3 }); hits.set("version", 0);
-  component = mount(Editor, { target: document.body, props: { text, get hit() { return hits.get("hit"); }, get historyVersion() { return hits.get("version"); }, oninput: vi.fn() } }); flushSync();
+  hits.set("hit", { first: 2, last: 3 });
+  const versions = new SvelteMap<string, number>([["version", 0]]);
+  component = mount(Editor, { target: document.body, props: { text, get hit() { return hits.get("hit"); }, get historyVersion() { return versions.get("version"); }, oninput: vi.fn() } }); flushSync();
   const before = label();
-  hits.set("version", 1); flushSync();
+  versions.set("version", 1); flushSync();
   expect(before).toBeDefined(); expect(label()).toBe(before);
 });
 
@@ -216,9 +217,19 @@ it("только что созданный документ получает ф�
   const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 0, last_line: 0 };
   await mounted(reference);
   expect(document.activeElement?.closest(".cm-content")).toBeFalsy();
+  // Размонтирование само убирает чистый буфер.
   await unmount(component);
-  editors.discard(editors.get("C:/fragment", "docs/a.md")!); document.body.replaceChildren();
+  document.body.replaceChildren();
   await mounted(reference, { ...reference, focusEditor: true });
+  expect(document.activeElement).toBe(document.querySelector(".cm-content"));
+});
+
+it("после «Создать файл» фокус переходит в редактор нового документа", async () => {
+  const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 0, last_line: 0 };
+  component = mount(WorkspaceDocument, { target: document.body, props: { project: "C:/fragment", hit: reference, initial: { hit: reference, title: "Документ", text: "", missing: true } } });
+  flushSync(); await settle();
+  [...document.querySelectorAll("button")].find(button => button.textContent === "Создать файл")!.click();
+  flushSync(); await settle(); await settle();
   expect(document.activeElement).toBe(document.querySelector(".cm-content"));
 });
 
@@ -232,4 +243,13 @@ it("структура и кнопка «☷» лежат в области те
   document.querySelector<HTMLButtonElement>('[aria-label="Скрыть структуру"]')!.click(); flushSync();
   expect(document.querySelector(".outline-open")!.closest(".editor-area")).not.toBeNull();
   localStorage.removeItem("bars-editor-outline");
+});
+
+it("повторное открытие открытого документа оставляет тот же буфер", async () => {
+  const reference: DocumentReference = { path: "docs/a.md", title: "Документ", first_line: 0, last_line: 0 };
+  const panel = await mounted(reference);
+  const buffer = editors.get("C:/fragment", "docs/a.md")!;
+  await panel.open({ ...reference });
+  expect(editors.get("C:/fragment", "docs/a.md")).toBe(buffer);
+  expect(buffer.views).toBe(1);
 });

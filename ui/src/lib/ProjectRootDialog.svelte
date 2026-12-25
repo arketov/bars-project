@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { app } from "./app.svelte";
   import type { RootChoice } from "./api";
+  import { plural } from "./format";
   let dialog: HTMLDialogElement;
   let choice = $state<RootChoice>(app.rootChoice?.suggested ?? "all");
   onMount(() => {
@@ -31,7 +32,7 @@
     {#if app.rootChoice?.inside}
       {@const inside = app.rootChoice.inside}
       {@const moving = choice === "docs" ? inside.docs : inside.all}
-      <p class="note" data-testid="nested-inside">Эта папка внутри проекта «{inside.name}»: её документы ({moving} файлов) уйдут из индекса «{inside.name}».</p>
+      <p class="note" data-testid="nested-inside">Эта папка внутри проекта «{inside.name}»: её документы ({moving} {plural(moving, ["файл", "файла", "файлов"])}) уйдут из индекса «{inside.name}».</p>
     {/if}
     {#if app.rootChoice?.nested.length}
       <p class="note" data-testid="nested-found">Найдены вложенные проекты, они исключены: {app.rootChoice.nested.map((item) => item.name).join(", ")}.</p>

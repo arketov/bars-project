@@ -1046,8 +1046,9 @@ async fn summary_follows_the_queue_and_the_model() {
     .await;
     let busy = worker.summary();
     assert_eq!(busy.health, Health::Busy);
-    assert!(busy.indexing.unwrap().text.contains("alpha"));
-    assert!(busy.tooltip.contains("в очереди"));
+    // Очередь остановил пользователь: это сказано и в меню, и в подсказке.
+    assert_eq!(busy.indexing.unwrap().text, "Индексация на паузе: alpha");
+    assert!(busy.tooltip.starts_with("bars · alpha на паузе, ждут "));
     assert_eq!(busy.projects, 1);
 
     worker.resume();

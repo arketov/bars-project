@@ -5,7 +5,7 @@
   import GraphSearchBundle from "../GraphSearchBundle.svelte";
   import Icon from "../Icon.svelte";
   import { label as uiLabel, explanation, limitText, graphNote, hasRussian } from "../labels";
-  import { documents, plural } from "../format";
+  import { documents, ofDocuments, plural } from "../format";
   import { app } from "../app.svelte";
   import { appearance } from "../appearance.svelte";
   import { documentColor, keyOf } from "../appearance";
@@ -2343,7 +2343,7 @@
         {:else if mini && isLocal() && focusIndex !== null}
           <b>Локальный граф</b> · <span class="lt" title={slice.nodes[focusIndex].label}>{slice.nodes[focusIndex].label}</span>{#if nodeCount <= 1} · нет связей в режиме «{uiLabel("graphMode", mode).text}»{:else} · {uiLabel("graphMode", mode).text.toLowerCase()}{/if}
         {:else if !mini && localView && localShape}
-          {uiLabel("motion", motion).text} · <b>Локальный граф: {localShape.depthOf.size} из {slice.docCount} документов</b> · глубина {localView.depth}
+          {uiLabel("motion", motion).text} · <b>Локальный граф: {localShape.depthOf.size} из {ofDocuments(slice.docCount)}</b> · глубина {localView.depth}
         {:else if mini}
           <b>Документы {slice.docCount}</b> · {uiLabel("graphMode", mode).text.toLowerCase()}
         {:else}

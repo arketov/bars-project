@@ -1,9 +1,10 @@
 // Этап 3.4.2 (Т-40): отдельные окна документа, согласованность правок между окнами, `Ctrl+O`.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
+import App from "../App.svelte";
 import Workspace from "./Workspace.svelte";
 import { app } from "./app.svelte";
-import { call, documentRead, documentRevision, documentWrite, openInMainWindow, type DocumentRead } from "./api";
+import { call, documentRead, documentRevision, documentWindowTarget, documentWrite, openInMainWindow, type DocumentRead } from "./api";
 import { Editors, type Bus, type SavedMessage } from "./editors.svelte";
 import { documentMenu } from "./menu-model";
 import { documentTargets } from "./link-picker";
@@ -12,9 +13,17 @@ import { buildTree } from "./tree";
 
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
-  call: vi.fn(), documentRead: vi.fn(), documentRevision: vi.fn(), documentWrite: vi.fn(), openInMainWindow: vi.fn(), inTauri: () => true,
+  call: vi.fn(), documentRead: vi.fn(), documentRevision: vi.fn(), documentWrite: vi.fn(), documentWindowTarget: vi.fn(), openInMainWindow: vi.fn(), inTauri: () => true,
 }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn(async () => {}) }));
+/** Последний обработчик каждого глобального события: по нему тест играет процесс. */
+// `vi.hoisted`: хранилище буферов подписывается уже при импорте, раньше объявлений этого файла.
+const handlers = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => unknown>());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => unknown) => { handlers.set(name, handler); return () => {}; }),
+  emit: vi.fn(async () => {}),
+}));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ listen: async () => () => {}, isVisible: async () => true, isMinimized: async () => false }) }));
+vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ listen: async () => () => {} }) }));
 
 const read = (text: string, revision: string): DocumentRead => ({ status: "ok", text, revision, eol: "lf", bom: false, size: 5, read_only: null });
 
@@ -180,4 +189,68 @@ it("после трёх знаков ниже названий добавляю�
     expect(rows[1]).toContain("Альфа");
     expect(rows[1]).toContain("по смыслу");
   } finally { vi.useRealTimers(); }
+});
+
+/** Окно приложения целиком: `target` — ответ процесса, `null` у главного окна. */
+async function openApp(target: { project: string; path: string } | null) {
+  handlers.clear();
+  vi.mocked(documentWindowTarget).mockResolvedValue(target);
+  vi.mocked(call).mockReset();
+  vi.mocked(call).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(documentRead).mockResolvedValue(read("# а\n", "r1"));
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {} }));
+  const start = vi.spyOn(app, "start").mockImplementation(() => {});
+  app.documentWindow = false; app.current = "C:/А"; app.view = "main"; app.viewer = null;
+  component = mount(App, { target: document.body }); flushSync();
+  // Подписки есть и окно узнало, чьё оно: главное запускает приложение, окно документа рисует документ.
+  await vi.waitFor(() => {
+    expect([handlers.has("bars://navigate"), handlers.has("bars://open-document")]).toEqual([true, true]);
+    if (target) expect(document.querySelector(".document-window")).not.toBeNull();
+    else expect(start).toHaveBeenCalled();
+  });
+  await settle();
+}
+const navigate = () => handlers.get("bars://navigate")!({ payload: { view: "indexing", project: "C:/Б" } });
+const openFromWindow = () => handlers.get("bars://open-document")!({ payload: { project: "C:/Б", path: "docs/b.md", first_line: 0, last_line: 0 } });
+function restoreApp() {
+  if (component) unmount(component); component = undefined;
+  app.stop(); app.documentWindow = false;
+  vi.restoreAllMocks(); vi.unstubAllGlobals();
+}
+
+it("пункт трея с проектом не трогает окно документа", async () => {
+  const select = vi.spyOn(app, "select").mockResolvedValue();
+  const indexing = vi.spyOn(app, "openIndexing").mockImplementation(() => {});
+  try {
+    await openApp({ project: "C:/А", path: "docs/a.md" });
+    await navigate();
+    expect(select).not.toHaveBeenCalled();
+    expect(indexing).not.toHaveBeenCalled();
+  } finally { restoreApp(); }
+});
+
+it("в главном окне пункт трея переключает проект и открывает экран", async () => {
+  const select = vi.spyOn(app, "select").mockResolvedValue();
+  const indexing = vi.spyOn(app, "openIndexing").mockImplementation(() => {});
+  try {
+    await openApp(null);
+    await navigate();
+    expect(select).toHaveBeenCalledWith("C:/Б");
+    expect(indexing).toHaveBeenCalledOnce();
+  } finally { restoreApp(); }
+});
+
+it("ссылка из окна документа не открывает путь чужого проекта, если уход из текущего отменён", async () => {
+  const open = vi.spyOn(app, "openDocument").mockResolvedValue();
+  // «Вернуться» в диалоге несохранённых правок: проект остаётся прежним.
+  const select = vi.spyOn(app, "select").mockResolvedValue();
+  try {
+    await openApp(null);
+    await openFromWindow();
+    expect(select).toHaveBeenCalledWith("C:/Б");
+    expect(open).not.toHaveBeenCalled();
+    select.mockImplementation(async (path) => { app.current = path; });
+    await openFromWindow();
+    expect(open).toHaveBeenCalledWith({ path: "docs/b.md", title: "b.md", first_line: 0, last_line: 0 });
+  } finally { restoreApp(); }
 });

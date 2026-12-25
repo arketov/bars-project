@@ -218,6 +218,34 @@ it("пустой результат называет дату запуска и 
   expect(host.textContent).toContain("не доказывает");
 });
 
+it("«Запустить» и «Остановить» — одна кнопка: фокус остаётся на ней при запуске и после окончания", async () => {
+  const fallback = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (method, params) => {
+    // jsdom не снимает фокус с выключенной кнопки, а браузер снимает.
+    if (method === "audit_run" || method === "audit_schedule") (document.activeElement as HTMLElement).blur();
+    return fallback(method, params);
+  });
+  const host = show(AuditsPage);
+  await settle();
+  const run = button(card(host, "Дубли"), "Запустить")!;
+  run.focus();
+  run.click();
+  await settle();
+  expect(button(card(host, "Дубли"), "Остановить")).toBe(run);
+  expect(document.activeElement).toBe(run);
+  audits = audits.map((a) => (a.kind === "duplicates" ? { ...a, state: "complete" as const } : a));
+  await app.audits.load(true);
+  await settle();
+  expect(button(card(host, "Дубли"), "Запустить")).toBe(run);
+  expect(document.activeElement).toBe(run);
+  const schedule = card(host, "Дубли").querySelector("select")!;
+  schedule.focus();
+  schedule.value = "weekly";
+  schedule.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+  expect(document.activeElement).toBe(schedule);
+});
+
 it("запуск переводит вид в «идёт» и подменяет кнопку на «Остановить»; расписание меняется выбором", async () => {
   const host = show(AuditsPage);
   await settle();

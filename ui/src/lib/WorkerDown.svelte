@@ -27,16 +27,11 @@
       недоступны. Индексы на диске целы: недописанный документ в них либо старый, либо новый.
     </p>
     <div class="acts">
-      <button class="btn" onclick={() => restartApp()}><Icon name="refresh" size={14} />Перезапустить воркер</button>
+      <button class="btn" onclick={() => restartApp()}><Icon name="refresh" size={14} />Перезапустить bars</button>
       <button class="ghost" onclick={openLog}>Открыть лог</button>
       <button class="ghost" onclick={copyDetails}>Копировать подробности</button>
     </div>
     <p class="muted note-line">Подробности: <span class="code">{message}</span></p>
-    <p class="muted note-line">
-      «Перезапустить воркер» перезапускает весь процесс bars: окно и воркер — один процесс. Агентам в это время
-      отвечает <span class="code">bars-mcp</span>: «воркер недоступен, bars запустит его» (код выхода
-      <span class="code">bars-cli</span> — 2).
-    </p>
   </div>
 </main>
 

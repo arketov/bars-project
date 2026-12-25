@@ -46,6 +46,14 @@
     void app.openDocument({ path: subject.path, title: subject.heading.split("/").pop() || name, first_line: subject.first_line, last_line: subject.last_line });
   }
 
+  /** Выключенный на время запроса элемент теряет фокус: возвращаем, если пользователь не увёл его сам. */
+  async function keepFocus(pressed: HTMLElement, action: Promise<void>) {
+    await action;
+    await tick();
+    const active = document.activeElement;
+    if (!active || active === document.body) pressed.focus();
+  }
+
   /** Кнопка исчезает вместе с находкой: фокус переходит на находку, вставшую на её место, а из пустого списка — на «Скрыть находки». */
   async function ignore(kind: AuditKind, finding: AuditFinding, index: number, event: MouseEvent) {
     const pressed = event.currentTarget as HTMLElement;
@@ -115,16 +123,17 @@
                     aria-label="Расписание: {KIND_LABEL[kind]}"
                     value={audit.schedule}
                     disabled={store.busy}
-                    onchange={(event) => store.setSchedule(kind, scheduleOf(event))}
+                    onchange={(event) => keepFocus(event.currentTarget, store.setSchedule(kind, scheduleOf(event)))}
                   >
                     {#each audit.schedules as mode (mode)}<option value={mode}>{SCHEDULE_LABEL[mode]}</option>{/each}
                   </select>
                 </label>
-                {#if isBusy(audit)}
-                  <button class="ghost sm" onclick={() => store.cancel(kind)}>Остановить</button>
-                {:else}
-                  <button class="btn sm" disabled={store.busy || (kind !== "broken_links" && list.reindex_required)} onclick={() => store.run(kind)}>Запустить</button>
-                {/if}
+                <!-- Одна кнопка на запуск и остановку: узел не заменяется, и фокус остаётся на нём, когда вид начал и закончил. -->
+                <button
+                  class={isBusy(audit) ? "ghost sm" : "btn sm"}
+                  disabled={!isBusy(audit) && (store.busy || (kind !== "broken_links" && list.reindex_required))}
+                  onclick={(event) => (isBusy(audit) ? store.cancel(kind) : keepFocus(event.currentTarget, store.run(kind)))}
+                >{isBusy(audit) ? "Остановить" : "Запустить"}</button>
                 <button class="ghost sm" data-toggle-findings aria-expanded={!!store.open[kind]} disabled={audit.result_run_id === undefined} onclick={() => store.toggle(kind)}>
                   {store.open[kind] ? "Скрыть находки" : "Показать находки"}
                 </button>

@@ -197,6 +197,8 @@ it("клавиша на «Скачать» модель не выбирает; �
   const card = [...document.querySelectorAll<HTMLElement>('.model[role="radio"]')].find(node => node.querySelector("b")!.textContent === other.id)!;
   card.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); flushSync();
   expect(settings.draft!.embed.model).toBe(disk.settings.embed.model);
+  card.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true })); flushSync();
+  expect(settings.draft!.embed.model).toBe(disk.settings.embed.model);
   card.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); flushSync();
   expect(settings.draft!.embed.model).toBe(other.id);
 });
@@ -227,4 +229,42 @@ it("ключ провайдера: отправка формы пишет его
   input.form!.requestSubmit(); await settle();
   expect(call).toHaveBeenCalledWith("secret_set", expect.objectContaining({ value: "test-value" }));
   expect(app.toast).toEqual({ text: "Ключ сохранён в хранилище ОС", bad: false });
+});
+
+it("настройки не прочитаны: «Логи» и «Статистика MCP» работают, поля настроек выключены", async () => {
+  app.settingsTab = "models";
+  await render();
+  vi.mocked(call).mockRejectedValueOnce(new Error("неизвестное поле"));
+  await settings.load(); await settle();
+  expect(document.querySelector('[aria-label="Embed, минут простоя до выгрузки"]')!.closest("fieldset")!.disabled).toBe(true);
+  for (const [tab, page] of [["logs", '[aria-label="Логи воркера"]'], ["mcp-statistics", ".mcp-page"]]) {
+    app.settingsTab = tab; await settle();
+    const refresh = [...document.querySelector(page)!.querySelectorAll("button")].find(node => node.textContent!.trim() === "Обновить")!;
+    expect(refresh.closest("fieldset")).toBeNull();
+    expect(refresh.disabled).toBe(false);
+  }
+});
+
+it("«Скачать» оставляет фокус на карточке своей модели", async () => {
+  app.settingsTab = "models";
+  disk.settings.embed.source = disk.settings.rerank.source = "builtin";
+  const info = await mockCall("models_info", {}) as { embed: { id: string; downloaded: boolean; downloading: boolean }[]; rerank: { id: string; downloaded: boolean; downloading: boolean }[] };
+  const other = info.embed.find(model => model.id !== disk.settings.embed.model)!;
+  const reranker = info.rerank[0];
+  for (const model of [other, reranker]) model.downloaded = model.downloading = false;
+  vi.mocked(call).mockImplementation(async (method, params) => {
+    if (method === "settings_get") return clone(disk) as never;
+    if (method === "models_info") return info as never;
+    return await mockCall(method, params ?? {}) as never;
+  });
+  const download = vi.spyOn(settings, "download").mockResolvedValue();
+  await render();
+  for (const id of [other.id, reranker.id]) {
+    const card = [...document.querySelectorAll<HTMLElement>(".model")].find(node => node.querySelector("b")!.textContent === id)!;
+    const start = card.querySelector("button")!;
+    start.focus(); start.click(); flushSync();
+    expect(document.activeElement).toBe(card);
+    expect(download).toHaveBeenLastCalledWith(id);
+  }
+  download.mockRestore();
 });

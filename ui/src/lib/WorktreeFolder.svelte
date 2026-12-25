@@ -5,6 +5,7 @@
   import Icon from "./Icon.svelte";
   import TreeRow from "./TreeRow.svelte";
   import { filterTree } from "./tree";
+  import { plural } from "./format";
   import type { WorktreeStatus } from "./types";
 
   const ONLY_MAIN = "только у основного checkout";
@@ -22,7 +23,7 @@
     switch (delta.state) {
       case "none": return "не проиндексирован";
       case "building": return delta.done !== undefined && delta.total !== undefined ? `строится ${delta.done} из ${delta.total}` : "строится";
-      case "ready": return delta.documents > 0 ? `готов, ${delta.documents} отличаются` : "готов";
+      case "ready": return delta.documents > 0 ? `готов, ${delta.documents} ${plural(delta.documents, ["отличается", "отличаются", "отличаются"])}` : "готов";
       case "error": return "ошибка";
     }
   }

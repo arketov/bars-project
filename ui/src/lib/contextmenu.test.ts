@@ -100,6 +100,24 @@ describe("ContextMenu с клавиатуры", () => {
     expect(document.activeElement).toBe(tab);
   });
 
+  it("в окне документа пункты шапки доступны, хотя список проектов там не читается", async () => {
+    const header = document.body.appendChild(document.createElement("header"));
+    header.dataset.documentPath = "docs/a.md";
+    header.dataset.menuKind = "file";
+    header.dataset.menuPlace = "header";
+    start();
+    app.projects = [];
+    app.documentWindow = true;
+    try {
+      header.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+      await settle();
+      expect([...items()].map((item) => item.getAttribute("aria-disabled"))).not.toContain("true");
+      const labels = [...items()].map((item) => item.textContent ?? "");
+      expect(labels).toHaveLength(4);
+      expect(labels.join()).not.toMatch(/Переименовать|Переместить|Удалить|новом окне/);
+    } finally { app.documentWindow = false; }
+  });
+
   it("Escape в выборе цвета возвращает фокус на строку дерева", async () => {
     const row = document.body.appendChild(document.createElement("div"));
     row.tabIndex = 0;

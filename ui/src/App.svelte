@@ -58,6 +58,8 @@
     if (inTauri()) {
       void import("@tauri-apps/api/event").then(({ listen }) =>
         listen<{ view: string; project: string | null }>("bars://navigate", async ({ payload }) => {
+          // Глобальный `listen` получает и адресованное главному окну: окно документа свой проект не меняет.
+          if (target) return;
           if (payload.project) await app.select(payload.project);
           if (payload.view === "settings") app.openSettings();
           else if (payload.view === "indexing") app.openIndexing();
@@ -70,6 +72,8 @@
         listen<{ project: string; path: string; first_line: number; last_line: number }>("bars://open-document", async ({ payload }) => {
           if (target) return;
           if (app.current !== payload.project) await app.select(payload.project);
+          // Уход из проекта отменён пользователем: путь из другого проекта здесь читать нельзя.
+          if (app.current !== payload.project) return;
           await app.openDocument({ path: payload.path, title: payload.path.split("/").pop() ?? payload.path, first_line: payload.first_line, last_line: payload.last_line });
         }).then(keep),
       );

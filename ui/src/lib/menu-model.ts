@@ -100,6 +100,8 @@ export interface DocumentMenuTarget {
   copySelection?: boolean;
   /** Документ вида worktree: команды файла работали бы с одноимённым файлом основного checkout. */
   worktree?: boolean;
+  /** Отдельное окно документа: диалога переименования, переноса и удаления там нет, а свой документ уже открыт в новом окне. */
+  standalone?: boolean;
   /** Редактор: причина недоступности каждой команды правки; нет записи — команда доступна. */
   text?: Partial<Record<TextCommand, string>>;
 }
@@ -151,15 +153,16 @@ export function documentMenu(target: DocumentMenuTarget, hint: (id: string) => s
   if (target.tab && target.place !== 'card') out.push(...tabItems(target.tab, hint));
   if (target.worktree) return groupMenu(out);
   if (target.place === 'card') out.push(item('open', 'Открыть'));
-  out.push(item('newWindow', 'Открыть в новом окне', { shortcut: hint('document.newWindow') }));
+  // Карточка панели «Ссылки» — другой документ: его своё окно открыть можно и из окна документа.
+  if (!target.standalone || target.place === 'card') out.push(item('newWindow', 'Открыть в новом окне', { shortcut: hint('document.newWindow') }));
   // Одна глубина подменю: внутри «Документ ▸» редакторы раскрывает меню при открытии подменю.
   if (!nested) out.push(item('editors', 'Открыть в …', { reason: busy }));
   const change = busy || (target.inTree ? undefined : 'Документа нет в дереве проекта.');
-  out.push(item('rename', 'Переименовать…', { reason: change }), item('move', 'Переместить…', { reason: change }),
-    item('reveal', target.mac ? 'Показать в Finder' : 'Показать в Проводнике', { reason: busy }),
-    item('path', 'Скопировать путь', { reason: busy }),
-    item('check', uiLabel("action", "checkDocument").text, { reason: index, explanation: labels.action.checkDocument.hint }),
+  if (!target.standalone) out.push(item('rename', 'Переименовать…', { reason: change }), item('move', 'Переместить…', { reason: change }),
     item('trash', 'Удалить…', { reason: change }));
+  out.push(item('reveal', target.mac ? 'Показать в Finder' : 'Показать в Проводнике', { reason: busy }),
+    item('path', 'Скопировать путь', { reason: busy }),
+    item('check', uiLabel("action", "checkDocument").text, { reason: index, explanation: labels.action.checkDocument.hint }));
   return groupMenu(out);
 }
 /** Редакторы внутри подменю «Документ ▸»: пункты верхнего уровня, а не вложенное подменю. */

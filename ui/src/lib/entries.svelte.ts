@@ -166,21 +166,34 @@ class Entries {
         this.error = "Проект изменился. Закройте диалог и откройте его заново.";
         return;
       }
+      /** Токен плана, по которому идёт перенос: показанного пользователю или только что проверенного. */
+      let token = "";
       if (request.action === "rename" || request.action === "move") {
         const parent = at(request.action === "rename" ? parentNodePath(node) : value);
         const name = request.action === "rename" ? value.trim() : request.name;
-        if (!this.preview || this.previewValue !== value) {
+        if (this.preview && this.previewValue === value) {
+          token = this.preview.token;
+        } else {
           const preview = await entryPlanMove(project, at(node.path), parent, name);
           if (preview.status === "error") { this.error = preview.message; return; }
-          this.preview = preview; this.previewValue = value;
-          return;
+          // Переименованию без правок ссылок подтверждать нечего: оно идёт сразу. Перемещение показывает план всегда.
+          if (request.action === "move" || preview.documents.length || preview.warnings.length) {
+            this.preview = preview; this.previewValue = value;
+            return;
+          }
+          if (app.current !== project || app.docsRoot !== request.docsRoot) {
+            this.error = "Проект изменился. Закройте диалог и откройте его заново.";
+            return;
+          }
+          this.preview = null;
+          token = preview.token;
         }
       }
       let result: EntryResult;
       if (request.action === "newDoc") result = await entryCreateDoc(project, at(node.path), value.trim());
       else if (request.action === "newDir") result = await entryCreateDir(project, at(node.path), value.trim());
-      else if (request.action === "rename") result = await entryMove(project, at(node.path), at(parentNodePath(node)), value.trim(), this.preview!.token);
-      else if (request.action === "move") result = await entryMove(project, at(node.path), at(value), request.name, this.preview!.token);
+      else if (request.action === "rename") result = await entryMove(project, at(node.path), at(parentNodePath(node)), value.trim(), token);
+      else if (request.action === "move") result = await entryMove(project, at(node.path), at(value), request.name, token);
       else result = await entryTrash(project, at(node.path));
       if (result.status === "error") {
         this.preview = null;

@@ -1,6 +1,10 @@
 // Этап 3.4.2 (Т-40, НФТ-5): закрытие отдельного окна документа записывает правки; при отказе спрашивает.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
+import { EditorView } from "@codemirror/view";
+import { undo } from "@codemirror/commands";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import DocumentWindow from "./DocumentWindow.svelte";
 import { app } from "./app.svelte";
 import { call, documentRead, documentRevision, documentWindowClose, documentWrite } from "./api";
@@ -11,7 +15,10 @@ import type { Change } from "./window-updates";
 
 const listeners = new Map<string, (event?: {payload:Change}) => void | Promise<void>>();
 let snapshotRevision = 0;
+/** События, на которые окно подписалось как на своё, а не на любое. */
+const ownWindow: string[] = [];
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (command: string, args: Record<string,unknown>) => {
+  if (command === "keybindings_get") return {profile:{version:1,revision:0,platforms:{}},error:null,recovery:null};
   if (command === "window_observe") return args.project ? {project:args.project,subscription:args.project,epoch:1} : null;
   if (command === "window_snapshot") return {project:"C:/p",subscription:args.subscription,epoch:1,revisions:[++snapshotRevision,snapshotRevision,0],parts:{index:{revision:snapshotRevision,state:"ready",value:await call("tree",{project:"C:/p",cwd:"C:/p"})}}};
   return null;
@@ -19,6 +26,11 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (command: string, a
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, handler: () => Promise<void>) => { listeners.set(name, handler); return () => listeners.delete(name); }),
   emit: vi.fn(async () => {}),
+}));
+vi.mock("@tauri-apps/api/webviewWindow", () => ({
+  getCurrentWebviewWindow: () => ({
+    listen: async (name: string, handler: () => Promise<void>) => { ownWindow.push(name); listeners.set(name, handler); return () => listeners.delete(name); },
+  }),
 }));
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
@@ -31,6 +43,7 @@ let component: ReturnType<typeof mount> | undefined;
 
 beforeEach(async () => {
   listeners.clear();
+  ownWindow.length = 0;
   snapshotRevision = 0;
   vi.mocked(call).mockReset();
   vi.mocked(call).mockImplementation(async (method: string) => method === "read" ? ({ title: "А", text: "# а\n" } as never) : method === "tree" ? ({docs_root:"docs",documents:[]} as never) : method === "project_observe" ? ({saved:true} as never) : new Promise(() => {}));
@@ -53,6 +66,35 @@ it("окно показывает один документ в редактор�
   expect(app.documentWindow).toBe(true);
   expect(document.querySelector(".workspace, .dv-dockview")).toBeNull();
   expect(listeners.has("bars://document-close-request")).toBe(true);
+});
+
+it("просьбу закрыться окно слушает только свою: глобальная подписка получила бы и чужие", () => {
+  expect(ownWindow).toEqual(["bars://document-close-request"]);
+  expect(vi.mocked(listen).mock.calls.map(([name]) => name)).not.toContain("bars://document-close-request");
+});
+
+it("Ctrl+B размечает выделенное один раз; свои сочетания читаются из профиля", async () => {
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("keybindings_get"));
+  const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+  view.focus();
+  view.dispatch({ selection: { anchor: 2, head: 3 } });
+  const event = new KeyboardEvent("keydown", { key: "b", code: "KeyB", ctrlKey: true, bubbles: true, cancelable: true });
+  view.contentDOM.dispatchEvent(event); flushSync();
+  expect(event.defaultPrevented).toBe(true);
+  expect(editors.get("C:/p", "docs/a.md")!.text).toBe("# **а**\n");
+  // Без фокуса в редакторе клавиша не перехватывается.
+  view.contentDOM.blur();
+  const outside = new KeyboardEvent("keydown", { key: "b", code: "KeyB", ctrlKey: true, bubbles: true, cancelable: true });
+  document.body.dispatchEvent(outside); flushSync();
+  expect(outside.defaultPrevented).toBe(false);
+});
+
+it("у удалённого документа кнопка называет окно, а не вкладку, и закрывает его", async () => {
+  editors.get("C:/p", "docs/a.md")!.status = "deleted"; flushSync();
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>(".banner button")];
+  expect(buttons.map((button) => button.textContent)).toEqual(["Записать заново", "Закрыть окно"]);
+  buttons[1].click(); await settle();
+  expect(documentWindowClose).toHaveBeenCalledOnce();
 });
 
 it("закрытие окна с несохранённой правкой сначала записывает её, потом закрывает окно", async () => {

@@ -132,5 +132,8 @@ export function graphNote(value: string): Label {
   // Хвост после этой фразы — английская ошибка движка; она остаётся в подсказке.
   let text = readable ? value.replace(/(использован текстовый отбор):.*$/su, "$1") : "Подробности состояния графа доступны в подсказке";
   if (readable) for (const [term, word] of Object.entries(terms)) text = text.replaceAll(term, word);
+  // Оставшиеся имена полей и пары «ключ=значение» — тоже диагностика: в видимый текст они не попадают.
+  // Пути документов («например, docs/release_notes.md») именами полей не считаются.
+  if (/[A-Za-z]+_[A-Za-z_]+|=/.test(text.replace(/[^\s=]*(?:\/|\.md\b)[^\s=]*/g, ""))) text = "Подробности состояния графа доступны в подсказке";
   return { text, hint: value };
 }

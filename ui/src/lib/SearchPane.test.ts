@@ -145,6 +145,39 @@ it("пусто: кнопки только тех операторов, что е
   expect([...document.querySelectorAll(".empty .acts button")].map(b => b.textContent)).toEqual(["Без кавычек", "Без исключения"]);
 });
 
+it("кнопки выдачи, исчезающие вместе с ней, отдают фокус полю запроса", () => {
+  vi.spyOn(app, "search").mockResolvedValue(undefined);
+  vi.spyOn(app, "searchAs").mockResolvedValue(undefined);
+  vi.spyOn(app, "searchWords").mockResolvedValue(undefined);
+  vi.spyOn(app, "retryModelSearch").mockResolvedValue(undefined);
+  vi.spyOn(app, "searchWhole").mockResolvedValue(undefined);
+  const field = document.querySelector("textarea")!;
+  const press = (target: HTMLButtonElement) => {
+    target.focus(); expect(document.activeElement).toBe(target);
+    target.click(); flushSync();
+    expect(document.activeElement, target.textContent ?? "").toBe(field);
+  };
+  app.query = "возврат -скидка"; flushSync();
+  press(document.querySelector<HTMLButtonElement>(".chip button")!);
+  app.count = 7; flushSync();
+  press(button("по умолчанию"));
+  app.results = output([hit("a.md", 1, "Документ/Сроки")], { semantic_error: "модель загружается", rerank_error: "провайдер не ответил" });
+  app.searchedQuery = "возврат"; flushSync();
+  press(button("Повторить с моделью"));
+  press(button("Повторить оценку моделью"));
+  app.results = output([]); app.searchedQuery = '"возврат без чека" -скидка папка:инструкции'; flushSync();
+  press(button("Без кавычек"));
+  press(button("Без исключения"));
+  press(button("Весь проект"));
+  app.results = null; app.searching = true; app.waitingModel = true; flushSync();
+  press(button("Искать по словам сейчас"));
+  app.searching = false; app.waitingModel = false;
+  app.searchError = new BarsError("диск недоступен"); flushSync();
+  press(button("Повторить"));
+  app.searchError = new BarsError("модель загружается", "model_loading", -32603, { percent: 40 }); flushSync();
+  press(button("Повторить сейчас"));
+});
+
 it("Enter запускает поиск, IME не запускает", () => {
   const search = vi.spyOn(app, "search").mockResolvedValue(undefined);
   const field = document.querySelector("textarea")!;

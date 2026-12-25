@@ -99,6 +99,8 @@ it("из карточки объединяет выбранную другую �
   const fallback = invoke.getMockImplementation()!;
   invoke.mockImplementation(async (method, params) => {
     if (method !== "new_topics_merge") return fallback(method, params);
+    // jsdom не снимает фокус с выключенной кнопки, а браузер снимает.
+    (document.activeElement as HTMLElement).blur();
     topics = topics.filter(t => t.id !== Number(params?.source_id));
     topics[0] = { ...topics[0], revision: 2, observations: 3 };
     return { revision: 2 };
@@ -112,6 +114,7 @@ it("из карточки объединяет выбранную другую �
   select.value = String(other.id);
   select.dispatchEvent(new Event("change", { bubbles: true }));
   flushSync();
+  button(host, "Объединить темы")!.focus();
   button(host, "Объединить темы")!.click();
   flushSync();
   const dialog = host.querySelector("dialog")!;
@@ -122,6 +125,7 @@ it("из карточки объединяет выбранную другую �
   await settle();
   expect(invoke).toHaveBeenCalledWith("new_topics_merge", { project: "C:/проект", id: 1, revision: 1, source_id: other.id, source_revision: other.revision });
   expect(host.querySelector("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button(host, "Проверить знания"));
 });
 
 it("«Переименовать» ставит курсор в поле, а Escape возвращает фокус на кнопку", async () => {
@@ -291,6 +295,58 @@ it("«Проверить все» показывает N из M и позвол�
   await settle();
   expect(host.querySelector(".progress")).toBeNull();
   expect(gates).toHaveLength(1);
+});
+
+it("после проверки, решения и включения сбора фокус не остаётся на странице без цели", async () => {
+  const fallback = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (method, params) => {
+    // jsdom не снимает фокус с выключенной кнопки, а браузер снимает.
+    if (method === "new_topics_check" || method === "new_topics_set_status" || method === "new_topics_settings") (document.activeElement as HTMLElement).blur();
+    if (method === "new_topics_set_status") {
+      topics = topics.map((t) => (t.id === Number(params?.id) ? { ...t, status: "resolved" as const, revision: t.revision + 1 } : t));
+    }
+    return fallback(method, params);
+  });
+  enabled = false;
+  const host = show(NewTopicsPage);
+  await settle();
+  const press = async (name: string) => {
+    const pressed = button(host, name)!;
+    pressed.focus();
+    pressed.click();
+    await settle();
+  };
+  await press("Включить сбор");
+  expect(document.activeElement).toBe(button(host, "Проверить все"));
+  (host.querySelectorAll(".topic")[0] as HTMLButtonElement).click();
+  await settle();
+  await press("Проверить знания");
+  expect(document.activeElement).toBe(button(host, "Проверить знания"));
+  await press("Знаний достаточно");
+  expect(button(host, "Знаний достаточно")).toBeUndefined();
+  expect(document.activeElement).toBe(button(host, "Проверить знания"));
+});
+
+it("«Проверить все»: фокус идёт на «Остановить», после пакета — обратно", async () => {
+  const host = show(NewTopicsPage);
+  await settle();
+  const gates: Array<() => void> = [];
+  const fallback = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (method, params) => {
+    if (method === "new_topics_check") await new Promise<void>((resolve) => gates.push(resolve));
+    return fallback(method, params);
+  });
+  const all = button(host, "Проверить все")!;
+  all.focus();
+  all.click();
+  await settle();
+  expect(document.activeElement).toBe(button(host, "Остановить"));
+  gates[0]();
+  await settle();
+  gates[1]();
+  await settle();
+  expect(host.querySelector(".progress")).toBeNull();
+  expect(document.activeElement).toBe(button(host, "Проверить все"));
 });
 
 it("первая строка дерева «Новые темы» стоит выше всех папок, не зависит от фильтра документов и открывает экран", async () => {

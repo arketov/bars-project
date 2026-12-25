@@ -4,7 +4,7 @@ import { app } from "./app.svelte";
 import { graphScope } from "./graph-scope.svelte";
 import { buildTree } from "./tree";
 import SearchPane from "./SearchPane.svelte";
-import type { SearchOutput } from "./types";
+import { BarsError, type SearchOutput } from "./types";
 
 vi.mock("./api", () => ({ call: vi.fn(async () => ({})), inTauri: () => true, joinPath: async (a: string, b: string) => `${a}/${b}`, openPath: vi.fn(), pickFolder: vi.fn(), copyText: vi.fn() }));
 
@@ -59,6 +59,23 @@ it("«Искать в подграфе» заменяет область док�
   expect(app.results).toEqual(output);
   expect(app.displayed?.modules).toEqual(["adr"]);
   expect(graphScope.active).toBeNull();
+});
+
+it("отмена, ошибка и идущий поиск временной области не заслоняют и не перезаписывают возвращённую выдачу", () => {
+  const cancel = vi.spyOn(app, "cancelSearch");
+  for (const after of [
+    () => { app.results = null; app.searchCancelled = true; },
+    () => { app.results = null; app.searchError = new BarsError("диск недоступен"); },
+    () => { app.results = null; app.searching = true; },
+  ]) {
+    graphScope.apply(["docs/adr/b.md"]);
+    after();
+    graphScope.restore();
+    expect([app.searching, app.searchCancelled, app.searchError]).toEqual([false, false, null]);
+    expect(app.results).toEqual(output);
+  }
+  expect(cancel).toHaveBeenCalledTimes(3);
+  cancel.mockRestore();
 });
 
 it("вторая замена не перезаписывает исходную область; возврат ведёт к первой", () => {

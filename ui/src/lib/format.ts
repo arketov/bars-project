@@ -47,6 +47,8 @@ export function plural(count: number, forms: [string, string, string]): string {
 }
 
 export const documents = (n: number) => `${n} ${plural(n, ["документ", "документа", "документов"])}`;
+/** Родительный падеж, после «из»: «из 21 документа», «из 3 документов». */
+export const ofDocuments = (n: number) => `${n} ${plural(n, ["документа", "документов", "документов"])}`;
 
 /** Имя модели по отпечатку «источник:модель» из `status`: `builtin:BAAI/bge-m3` → `BAAI/bge-m3`. */
 export const modelName = (fingerprint: string | null | undefined) => fingerprint?.split(":").slice(1).join(":") ?? "—";

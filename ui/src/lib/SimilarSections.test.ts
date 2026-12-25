@@ -5,6 +5,8 @@ import { BarsError, type SearchHit, type SimilarOutput } from "./types";
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock("./api", () => ({ call: rpc }));
+// Настоящий app тянет редакторы, а им нужен весь ./api; компоненту от него нужна только пауза индексации.
+vi.mock("./app.svelte", () => ({ app: { activity: null } }));
 const hit = (id: string, score = 0.75): SearchHit => ({ chunk_id: id, path: `${id}.md`, title: id,
   heading_chain: `Раздел/${id}`, first_line: 12, last_line: 24, module: "features", text: `Текст ${id}`, score, score_kind: "cosine" });
 const output = (id = "source"): SimilarOutput => ({ source: hit(id, 1), results: [hit("near", 0.9), hit("far", 0.5)], limit: 5, clamped: false, indexing: false, pending: 0 });
@@ -79,7 +81,7 @@ it("offers a fresh search for an expired ID without replacing it automatically",
 });
 it("shows worker failures and retries only on request", async () => {
   rpc.mockRejectedValue(new BarsError("Индекс недоступен", "reindex_required")); show(); await settle();
-  expect(host.textContent).toContain("Индекс недоступен"); rpc.mockResolvedValue(output());
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe("Индекс недоступен"); rpc.mockResolvedValue(output());
   click("Повторить"); await settle(); expect(host.querySelectorAll("article")).toHaveLength(2);
 });
 it("discards an old reply after the scope changes", async () => {

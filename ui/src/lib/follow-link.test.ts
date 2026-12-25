@@ -82,6 +82,26 @@ describe("переход по ссылке в никуда", () => {
     open.mockRestore(); load.mockRestore();
   });
 
+  it("после закрытия диалога фокус возвращается на ссылку, но не отнимается у того, кто забрал его раньше", async () => {
+    const show = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype,"showModal");
+    Object.defineProperty(HTMLDialogElement.prototype,"showModal", {configurable:true,value:function(this: HTMLDialogElement) { this.setAttribute("open", ""); }});
+    const link = document.createElement("button"), other = document.createElement("button"), target = document.createElement("div");
+    document.body.append(link, other, target);
+    try {
+      for (const moved of [false, true]) {
+        link.focus();
+        followLink.pending = {project:"project",path:"docs/a/Новая.md"};
+        const component = mount(MissingLinkDialog,{target});
+        flushSync();
+        (document.activeElement as HTMLElement).blur();
+        if (moved) other.focus();
+        followLink.pending = null;
+        await unmount(component); await tick();
+        expect(document.activeElement).toBe(moved ? other : link);
+      }
+    } finally { link.remove(); other.remove(); target.remove(); if (show) Object.defineProperty(HTMLDialogElement.prototype,"showModal",show); else Reflect.deleteProperty(HTMLDialogElement.prototype,"showModal"); }
+  });
+
   it("диалог показывает рассчитанный путь, создаёт по кнопке и оставляет отказ видимым", async () => {
     const show = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype,"showModal");
     Object.defineProperty(HTMLDialogElement.prototype,"showModal", {configurable:true,value:function(this: HTMLDialogElement) { this.setAttribute("open", ""); }});

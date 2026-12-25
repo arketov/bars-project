@@ -69,6 +69,18 @@ describe('Модель меню документа 3.3.5', () => {
     for (const action of ['closeOthers', 'closeRight', 'moveTab']) expect(items.find(i => i.action === action)).toMatchObject({ disabled: true, hint: expect.any(String) });
     expect(items.find(i => i.action === 'closeTab')?.disabled).toBe(false);
   });
+  it('отдельное окно документа: без переименования, переноса, удаления и второго окна того же документа', () => {
+    const alone: DocumentMenuTarget = { ...base, tab: undefined, standalone: true };
+    for (const place of ['header', 'render'] as const) {
+      const items = documentMenu({ ...alone, place });
+      expect(items.map(i => i.action)).toEqual(['editors', 'reveal', 'path', 'check']);
+      expect(items.every(i => !i.disabled)).toBe(true);
+    }
+    // Карточка панели «Ссылки» — другой документ.
+    expect(documentMenu({ ...alone, place: 'card' }).map(i => i.action)).toEqual(['open', 'newWindow', 'editors', 'reveal', 'path', 'check']);
+    const sub = documentMenu({ ...alone, place: 'editor' }).at(-1)!;
+    expect(sub.children!.map(i => i.action)).toEqual(['reveal', 'path', 'check']);
+  });
   it('документ вне дерева: изменить и удалить серые с причиной, остальное доступно', () => {
     const items = documentMenu({ ...base, inTree: false });
     for (const id of ['target.rename', 'target.move', 'target.delete']) expect(items.find(i => i.id === id)).toMatchObject({ disabled: true, hint: expect.stringContaining('дереве') });

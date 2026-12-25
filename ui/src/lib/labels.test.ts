@@ -32,6 +32,10 @@ it("известные фразы переводятся целиком, неи�
   const failed = "Контекст: существующая модель недоступна, использован текстовый отбор: session lost";
   expect(graphNote(failed)).toEqual({ text: "Контекст: существующая модель недоступна, использован текстовый отбор", hint: failed });
   expect(graphNote("max_nodes reached").text).toBe("Подробности состояния графа доступны в подсказке");
+  const skipped = "Близость документов посчитана для 3 из 10 документов; например, docs/release_notes.md: нет вектора";
+  expect(graphNote(skipped).text).toBe(skipped);
+  for (const mixed of ["Диагностика future_code", "Связи выключены: include=false"])
+    expect(graphNote(mixed)).toEqual({ text: "Подробности состояния графа доступны в подсказке", hint: mixed });
 });
 
 it("связанные источники: видимые подписи без кодов, диагностика и цитаты сохранены", async () => {

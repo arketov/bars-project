@@ -127,6 +127,13 @@ it("автосохранение и эхо своих правок сохран�
   expect(buffer.text).toBe("начало!");
 });
 
+it("список [[ берёт цвета окна: стандартные светлые стили CodeMirror в тёмной теме не читаются", () => {
+  panel();
+  const css = [...document.querySelectorAll("style")].map(style => style.textContent).join("\n");
+  expect(css).toMatch(/\.cm-tooltip \{[^}]*background: var\(--panel\)/);
+  expect(css).toMatch(/\.cm-tooltip-autocomplete ul li\[aria-selected\] \{[^}]*background: var\(--accent-soft\)/);
+});
+
 it("панель поиска показывает число совпадений, номер выбранного и «Не найдено»", async () => {
   buffer = new EditorBuffer("C:/project", "docs/a.md", "кот и кот");
   const view = panel();

@@ -6,6 +6,7 @@ import {
   fit,
   humanName,
   moduleLabel,
+  ofDocuments,
   percentOf,
   plural,
   remainingSeconds,
@@ -60,6 +61,7 @@ describe("format", () => {
     expect(plural(11, ["документ", "документа", "документов"])).toBe("документов");
     expect(plural(21, ["документ", "документа", "документов"])).toBe("документ");
     expect(documents(214)).toBe("214 документов");
+    expect([1, 3, 11, 21].map(ofDocuments)).toEqual(["1 документа", "3 документов", "11 документов", "21 документа"]);
     expect(decimal(0.3)).toBe("0,30");
   });
 

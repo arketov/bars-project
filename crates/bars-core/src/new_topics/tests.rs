@@ -728,6 +728,44 @@ fn schema_one_database_is_migrated_with_its_topics_kept() {
 }
 
 #[test]
+fn decisions_and_rename_keep_a_current_check_current() {
+    let (_dir, mut s) = store();
+    let id = created(&mut s, "1", "вопрос про сборку");
+    let topic = s.get(id).unwrap().unwrap();
+    s.record_check(
+        id,
+        &check_of(&topic, 10, vec![found(topic.variants[0].id, "t1")]),
+    )
+    .unwrap();
+    // (ревизия темы, ревизия её последней проверки)
+    let revisions = |s: &TopicStore| {
+        let topic = s.get(id).unwrap().unwrap();
+        (topic.revision, topic.checks[0].topic_revision)
+    };
+    let (revision, checked) = revisions(&s);
+    assert_eq!(revision, checked);
+
+    s.set_status(id, revision, TopicStatus::Resolved, 20)
+        .unwrap();
+    let (revision, checked) = revisions(&s);
+    assert_eq!(revision, checked);
+    s.set_status(id, revision, TopicStatus::Open, 30).unwrap();
+    let (revision, checked) = revisions(&s);
+    assert_eq!(revision, checked);
+    s.rename(id, revision, "Сборка проекта").unwrap();
+    let (revision, checked) = revisions(&s);
+    assert_eq!(revision, checked);
+
+    // Новое обращение устаревает проверку, и решение после него актуальность не возвращает.
+    s.record(&obs("2", "вопрос про сборку")).unwrap();
+    let (revision, checked) = revisions(&s);
+    assert!(checked < revision);
+    s.set_status(id, revision, TopicStatus::Resolved, 40)
+        .unwrap();
+    assert_eq!(revisions(&s), (revision + 1, checked));
+}
+
+#[test]
 fn user_decisions_check_the_expected_revision() {
     let (_dir, mut s) = store();
     let id = created(&mut s, "1", "вопрос про сборку");

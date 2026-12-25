@@ -11,6 +11,7 @@
   import McpStatisticsPage from "./McpStatisticsPage.svelte";
   import KeybindingsPage from "./KeybindingsPage.svelte";
   import { settings } from "./settings.svelte";
+  import { plural } from "./format";
   import { clone, MAX_UNLOAD_MINUTES } from "./settings-logic";
   import { theme, type ThemePref } from "./theme.svelte";
   import type { EmbedDoc, InstallClientName, ModelInfo, ModelSourceName, RerankDoc } from "./types";
@@ -126,7 +127,7 @@
 
   function modelNote(model: ModelInfo): string {
     const parts = [];
-    if (model.dim) parts.push(`${model.dim} измерений`);
+    if (model.dim) parts.push(`${model.dim} ${plural(model.dim, ["измерение", "измерения", "измерений"])}`);
     parts.push(model.backend === "onnx" ? "ONNX" : model.backend === "gguf" ? "GGUF Q4_K_M · llama.cpp" : "candle");
     return parts.join(" · ");
   }
@@ -141,6 +142,12 @@
     // На время чтения кнопка выключена, а после удачи исчезает вместе с баннером: фокус не оставляем на body.
     if (document.activeElement !== document.body) return;
     (button.isConnected ? button : document.querySelector<HTMLElement>(".nav button.on"))?.focus();
+  }
+
+  // «Скачать» сменяется ходом скачивания: фокус заранее уходит на карточку модели, а не на body.
+  function download(button: HTMLElement, id: string) {
+    button.closest<HTMLElement>(".model")?.focus({ preventScroll: true });
+    void settings.download(id);
   }
 
   async function copy(text: string, what: string) {
@@ -196,14 +203,16 @@
           </div>
         </div>
       {/if}
+      <!-- Журнал и статистика не пишут settings.toml: они вне формы и работают, когда настройки не прочитаны. -->
+      {#if tab === "mcp-statistics"}
+        <McpStatisticsPage />
+      {:else if tab === "logs"}
+        <LogsPage />
+      {:else}
       <fieldset disabled={settings.saving || settings.loading || !!settings.loadError} inert={settings.saving || settings.loading || !!settings.loadError}>
 
       {#if tab === "keybindings"}
         <KeybindingsPage />
-      {:else if tab === "mcp-statistics"}
-        <McpStatisticsPage />
-      {:else if tab === "logs"}
-        <LogsPage />
       {:else if draft && tab === "models"}
         <h1>Модели</h1>
         <p class="lead">Чем bars превращает документы и запросы в векторы и как переоценивает кандидатов.</p>
@@ -227,7 +236,8 @@
                   onclick={() => selectEmbedModel(model.id)}
                   onkeydown={(event) => {
                     // Клавиша на кнопке «Скачать» внутри карточки модель не выбирает.
-                    if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+                    // Повтор удержанной клавиши приходит сюда после «Скачать»: фокус уже на карточке.
+                    if (event.target !== event.currentTarget || event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
                     event.preventDefault();
                     selectEmbedModel(model.id);
                   }}
@@ -243,7 +253,7 @@
                   {:else if model.downloading}
                     <span class="badge acc">{downloadingText(model)}</span>
                   {:else}
-                    <button class="ghost" onclick={(event) => { event.stopPropagation(); void settings.download(model.id); }}>Скачать</button>
+                    <button class="ghost" onclick={(event) => { event.stopPropagation(); download(event.currentTarget, model.id); }}>Скачать</button>
                   {/if}
                 </div>
               {/each}
@@ -281,12 +291,12 @@
             </div>
             {#if draft.rerank.source === "builtin"}
               {#each settings.models?.rerank ?? [] as model (model.id)}
-                <div class="model on">
+                <div class="model on" tabindex="-1">
                   <span class="radio"></span>
                   <span class="mn"><b>{model.id}</b><small>{modelNote(model)} · по умолчанию</small></span>
                   {#if model.downloaded}<span class="badge ok">скачана</span>
                   {:else if model.downloading}<span class="badge acc">{downloadingText(model)}</span>
-                  {:else}<button class="ghost" onclick={() => settings.download(model.id)}>Скачать</button>{/if}
+                  {:else}<button class="ghost" onclick={(event) => download(event.currentTarget, model.id)}>Скачать</button>{/if}
                 </div>
               {/each}
               <div class="note info"><Icon name="info" size={16} /><span>Встроенный rerank тратит секунды на запрос; быстрый rerank даёт внешний по API.</span></div>
@@ -470,6 +480,7 @@
         </div>
       {/if}
       </fieldset>
+      {/if}
     </div>
   </main>
 </div>

@@ -156,7 +156,8 @@
         }
         documentTarget = { project: app.current, docsRoot, path: file.path, line: file.line, place: documentPlace, panelId, element: nearest };
         found.splice(0, found.length, ...documentMenu({
-          path: file.path, place: documentPlace, worktree, state: app.project?.state ?? "starting", workerDown: !!app.workerDown,
+          // Окно документа список проектов не читает: без этого состояние навсегда осталось бы «запускается».
+          path: file.path, place: documentPlace, worktree, state: app.documentWindow ? "ready" : app.project?.state ?? "starting", standalone: app.documentWindow, workerDown: !!app.workerDown,
           mac: /Mac/.test(navigator.platform), inTree: !!findDocumentNode(app.tree, file.path),
           tab: panelId ? tabHost()?.state(panelId) : undefined,
           copySelection: found.some(entryItem => entryItem.action === "copy"), text,

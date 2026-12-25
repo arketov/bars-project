@@ -3,6 +3,7 @@
 // Правила — docs/features/graphrag/graph-actions-design.md, разделы «Влияние изменения», «Смысловой путь», «Меню «Анализ»».
 // Все различия контракта v1 и его будущих схем (4.3) держатся здесь: окно получает только модели `*View`.
 import { BarsError } from "../types";
+import { plural } from "../format";
 import { label, limitText } from "../labels";
 import { type Evidence, type GraphEdge, type GraphNode, type GraphReply, type ObjectRef } from "../graph";
 
@@ -421,7 +422,7 @@ export function digestAudit(passes: AuditPass[], hubs: { id: string; label: stri
       id: "hubs",
       title: "Хабы",
       caution: "Считаются по числу ссылок среди документов карты; это структура, а не важность.",
-      findings: hubs.map((h) => ({ documents: [h.id], label: h.label, detail: `${h.links} ссылок`, proofs: [] })),
+      findings: hubs.map((h) => ({ documents: [h.id], label: h.label, detail: `${h.links} ${plural(h.links, ["ссылка", "ссылки", "ссылок"])}`, proofs: [] })),
       error: "",
       truncated: false,
     },

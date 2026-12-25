@@ -193,3 +193,36 @@ it("расширение окна без событий раскладки: zone
   api.layout(1900, 800); zones.size();
   expect(p.group.width).toBe(480); expect(zones.state.rightWidth).toBe(480);
 });
+
+/** jsdom раскладку не считает: прямоугольники групп задаёт тест. */
+const place = (boxes: [Element, number, number, number, number][]) => boxes.forEach(([element, left, top, width, height]) => {
+  element.getBoundingClientRect = () => ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top }) as DOMRect;
+});
+it("группа под точкой и сосед по стороне считаются по прямоугольникам групп", () => {
+  create(); const p = doc(); sync();
+  const logs = api.addPanel({ id: "logs", component: "workspace", params: { kind: "logs" }, position: { referencePanel: "search", direction: "below" } }); sync();
+  const top = api.getPanel("search")!.group, bottom = logs.group, right = p.group;
+  place([[top.element, 0, 0, 700, 400], [bottom.element, 0, 401, 700, 399], [right.element, 701, 0, 499, 800]]);
+  expect(zones.groupAt(10, 10)).toBe(top);
+  expect(zones.groupAt(10, 500)).toBe(bottom);
+  expect(zones.groupAt(900, 500)).toBe(right);
+  expect(zones.groupAt(1300, 10)).toBeUndefined();
+  expect(zones.neighbour(top, "right")).toBe(right);
+  expect(zones.neighbour(top, "bottom")).toBe(bottom);
+  expect(zones.neighbour(bottom, "top")).toBe(top);
+  // Две группы с равным зазором: выбирается та, что перекрывается больше.
+  expect(zones.neighbour(right, "left")).toBe(top);
+  expect(zones.neighbour(top, "left")).toBeUndefined();
+  expect(zones.neighbour(top, "top")).toBeUndefined();
+  expect(zones.neighbour(right, "right")).toBeUndefined();
+  expect(zones.neighbour(right, "bottom")).toBeUndefined();
+});
+it("признак выдачи и слова запроса остаются в открытой вкладке и не пишутся в раскладку", () => {
+  create(); const p = doc(); sync();
+  p.api.updateParameters({ kind: "document", project: "А", hit: { path: "docs/a.md", title: "docs/a.md", first_line: 2, last_line: 4, fromSearch: true, terms: { words: ["ранжирование"], phrases: [] } } });
+  const saved = encodeLayout(api, sidebar, zones.state);
+  expect(saved).not.toContain("ранжирование");
+  expect(saved).not.toContain("fromSearch");
+  expect((p.params as PanelParams).hit).toMatchObject({ fromSearch: true });
+  expect(() => decodeLayout(saved, "А")).not.toThrow();
+});

@@ -32,6 +32,17 @@ it("distinguishes independent file scans from queued index and document updates"
   expect(c.items.find(item => item.operation?.id === 3)?.text).toContain("документов: 10");
 });
 
+it("склоняет числа: документы, «из N документов» и задания впереди", () => {
+  expect(operationText(finished({ report: { ...report, added: 0, changed: 0, removed: 0, unchanged: 1 } }))).toBe("Индекс актуален · проверено 1 документ");
+  expect(operationText(finished({ kind: "scan", report: { ...report, added: 0, changed: 0, removed: 0, unchanged: 3 } }))).toContain("проверено 3 документа");
+  expect(operationText(finished({ state: "partial", report: { ...report, problems: 1 } }))).toContain("с ошибками: 1 документ ·");
+  expect(operationText(finished({ state: "cancelled", report: null, docs_done: 2, docs_total: 21 }))).toContain("обработано 2 из 21 документа");
+  expect(operationText(op({ docs_total: 3 }))).toBe("2 из 3 документов");
+  expect(operationText(op({ state: "queued", queue_position: 1 }))).toContain("перед ним 1 задание");
+  expect(operationText(op({ state: "queued", queue_position: 2 }))).toContain("перед ним 2 задания");
+  expect(operationText(op({ state: "queued", queue_position: 5 }))).toContain("перед ним 5 заданий");
+});
+
 it("updates one card without reordering or unread progress; completion requires attention", () => {
   const c = new NotificationCenter(); c.events(events([op()])); c.read();
   c.events(events([op({ docs_done: 4 })]));

@@ -4,6 +4,8 @@
   import { onMount } from "svelte";
   import { app } from "./app.svelte";
   import { documentWindowClose, inTauri } from "./api";
+  import { adapterFor } from "./command-adapters";
+  import { keybindings } from "./keybindings.svelte";
   import UnsavedDialog from "./UnsavedDialog.svelte";
   import WorkspaceDocument from "./WorkspaceDocument.svelte";
   import { confirmClose, startFlushListener } from "./unsaved.svelte";
@@ -19,9 +21,11 @@
     const keep = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
     void app.bindDocumentWindow(project);
     void startFlushListener().then(keep).catch((error) => app.flash(String(error), true));
+    void keybindings.start().then(keep).catch((error) => { keybindings.error = String(error); });
     if (inTauri()) {
-      void import("@tauri-apps/api/event").then(({ listen }) =>
-        listen("bars://document-close-request", async () => {
+      // Глобальный `listen` получает и события, адресованные другим окнам: просьбу закрыться слушает только своё окно.
+      void import("@tauri-apps/api/webviewWindow").then(({ getCurrentWebviewWindow }) =>
+        getCurrentWebviewWindow().listen("bars://document-close-request", async () => {
           if (await confirmClose(project, path)) await documentWindowClose();
         }).then(keep)).catch((error) => app.flash(String(error), true));
     }
@@ -30,7 +34,20 @@
     main?.addEventListener("bars:close-document", closeDeleted);
     return () => { disposed = true; stops.forEach((stop) => stop()); main?.removeEventListener("bars:close-document", closeDeleted); };
   });
+
+  /** Сочетания `editor.*`: в главном окне их ведёт маршрут рабочей области, здесь его нет. `document.*` выполняет сам документ. */
+  function editorKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.repeat || event.isComposing || keybindings.recording || document.querySelector('dialog[open], [role="menu"]')) return;
+    const id = keybindings.match(event)?.id;
+    if (!id?.startsWith("editor.")) return;
+    const adapter = adapterFor(id, document.activeElement as HTMLElement | null);
+    if (!adapter || adapter.reason()) return;
+    event.preventDefault();
+    void adapter.run();
+  }
 </script>
+
+<svelte:window onkeydown={editorKey} />
 
 <main class="document-window" aria-label={title} bind:this={main}>
   <WorkspaceDocument {project} hit={{ path, title, first_line: 0, last_line: 0 }} />

@@ -8,6 +8,7 @@ export type PanelKind = keyof typeof panelTitles | "document";
 export interface PanelParams { kind: PanelKind; project?: string; hit?: DocumentReference }
 export interface SidebarSize { width: number; graph: number }
 export type ZoneRole = "center" | "right";
+export type MoveSide = "left" | "right" | "top" | "bottom";
 export interface ZoneState { roles: Record<string, ZoneRole>; last: Partial<Record<ZoneRole, string>>; rightWidth?: number }
 export interface StoredLayout { layout: SerializedDockview; sidebar: SidebarSize; zones: ZoneState }
 export const defaultSidebar: SidebarSize = { width: 250, graph: 240 };
@@ -136,6 +137,24 @@ export class WorkspaceZones {
     }
     this.assign(); this.activate();
   }
+  /** Группа под точкой окна — по прямоугольнику: содержимое панелей при рендерере «always» лежит вне элемента группы. */
+  groupAt(x: number, y: number) {
+    return this.api.groups.find(group => {
+      const r = group.element.getBoundingClientRect();
+      return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    });
+  }
+  /** Ближайшая группа с этой стороны, перекрывающаяся по другой оси; при равном зазоре — с большим перекрытием. */
+  neighbour(group: DockviewGroupPanel, side: MoveSide) {
+    const own = group.element.getBoundingClientRect();
+    const horizontal = side === "left" || side === "right";
+    return this.api.groups.filter(other => other !== group).map(other => {
+      const r = other.element.getBoundingClientRect();
+      const gap = Math.round(side === "left" ? own.left - r.right : side === "right" ? r.left - own.right : side === "top" ? own.top - r.bottom : r.top - own.bottom);
+      const overlap = horizontal ? Math.min(own.bottom, r.bottom) - Math.max(own.top, r.top) : Math.min(own.right, r.right) - Math.max(own.left, r.left);
+      return { other, gap, overlap };
+    }).filter(found => found.gap >= -2 && found.overlap > 0).sort((a, b) => a.gap - b.gap || b.overlap - a.overlap)[0]?.other;
+  }
   /** Ширина правой зоны для превью и для итога — одно вычисление (3.2.5). */
   previewWidth() { return rightZoneWidth(this.api.width, this.state.rightWidth); }
   cell(group: DockviewGroupPanel, x: number, y: number, width: number, height: number): DropCell {
@@ -197,7 +216,11 @@ export function encodeLayout(api: DockviewApi, sidebar: SidebarSize, zones: Zone
     return [id, wt ? `${documentId(params.hit.path)}:wt:${wt}` : documentId(params.hit.path)];
   }));
   layout.panels = Object.fromEntries(Object.entries(layout.panels).map(([id, panel]) => {
-    const next = ids.get(id)!; return [next, { ...panel, id: next }];
+    const next = ids.get(id)!, hit = panel.params?.hit as DocumentReference | undefined;
+    if (!hit) return [next, { ...panel, id: next }];
+    // Слова запроса и признак выдачи живут только в открытой вкладке: после перезапуска запроса уже нет.
+    const { fromSearch: _fromSearch, terms: _terms, ...address } = hit;
+    return [next, { ...panel, id: next, params: { ...panel.params, hit: address } }];
   }));
   const remap = (value: unknown): void => {
     if (!value || typeof value !== "object") return;

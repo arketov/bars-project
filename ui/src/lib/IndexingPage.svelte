@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { app } from "./app.svelte";
   import { commandAdapter } from './command-adapters';
   let root: HTMLElement;
+  let title: HTMLHeadingElement | undefined;
   import Banner from "./Banner.svelte";
-  import { decimal, documents, duration, jobReason, percentOf, plural, remainingSeconds } from "./format";
+  import { decimal, documents, duration, jobReason, ofDocuments, percentOf, plural, remainingSeconds } from "./format";
   import Icon from "./Icon.svelte";
   import { operationText } from "./notifications";
   import type { DocumentSource, DocumentState } from "./types";
@@ -22,6 +24,8 @@
   const paused = $derived(activity?.paused ?? false);
   /** Почему сверка не идёт сама: без согласия или без папки «Проверить сейчас» внизу страницы ничего не исправит. */
   const blocked = $derived(!running && !queued && (project?.state === "reindex_required" || project?.state === "unavailable") ? project.state : null);
+  /** «Проверить сейчас» внизу страницы: при задании и ошибках её нет, и тексты не должны на неё ссылаться. */
+  const canCheck = $derived(!running && !queued && !blocked && !files.length && !problems?.last_error);
   const rebuilding = $derived(running?.kind === "rebuild" || queued?.kind === "rebuild");
   const percent = $derived(running ? percentOf(running.docs_done, running.docs_total) : 0);
   const left = $derived(running ? remainingSeconds(running.docs_done, running.docs_total, running.elapsed_seconds) : null);
@@ -32,6 +36,13 @@
   const files = $derived(problems?.files ?? []);
   const last = $derived(project ? app.latestIndexingResult(project.path) : null);
   const resultState: Record<string, string> = { success: "Готово", partial: "Частичный итог", error: "Ошибка", cancelled: "Отменено" };
+
+  // «Остановить», «Убрать из очереди» и «Повторить» исчезают на одном из следующих опросов: фокус не должен уйти на body.
+  $effect.pre(() => {
+    void app.activity;
+    if (!root?.contains(document.activeElement)) return;
+    void tick().then(() => { if (document.activeElement === document.body) title?.focus({ preventScroll: true }); });
+  });
 
   /** Что сделать с ошибкой файла: подсказки из indexing-progress.md. */
   function advice(reason: string): string {
@@ -50,7 +61,7 @@
 <main bind:this={root} use:commandAdapter={{ 'indexing.details': { run: () => { const heading=root.querySelector<HTMLElement>('.panel h2'); if(heading) {heading.tabIndex=-1;heading.focus();heading.scrollIntoView?.({block:'nearest'});} }, reason: () => project ? undefined : 'Проект не выбран' } }}>
   {#if project}
     <div class="page">
-      <h1>{project.name}</h1>
+      <h1 bind:this={title} tabindex="-1">{project.name}</h1>
       {#if app.workerDown}<Banner kind="warn" title="Нет связи с воркером" text="{app.workerDown}. Показаны последние известные данные; данные могут быть устаревшими." />{/if}
       <p class="lead">
         {#if paused && (running || queued)}
@@ -66,7 +77,7 @@
         {:else if problems?.last_error}
           {problems.last_error}
         {:else if files.length}
-          Индекс обновлён, кроме {files.length} {files.length === 1 ? "файла" : "файлов"}: они остались с ошибкой.
+          Индекс обновлён, кроме файлов с ошибкой: {files.length}.
         {:else if !blocked}
           Индексация сейчас не идёт.
         {/if}
@@ -99,7 +110,7 @@
           <div class="cb">
             <div class="hrow base">
               <span class="big">{running.docs_done}</span>
-              <span class="muted">из {documents(running.docs_total)}</span>
+              <span class="muted">из {ofDocuments(running.docs_total)}</span>
               <span class="sp"></span>
               {#if !paused}<span class="muted">{left === null ? "оценка времени — после первых документов" : `осталось около ${duration(left)}`}</span>{/if}
             </div>
@@ -171,7 +182,7 @@
           {/if}
         </div>
         <p class="muted small">
-          Документ после правки ждёт паузу и индексируется один раз, когда правки стихли.{#if !blocked}{" "}«Проверить сейчас» не ждёт паузы.{/if}
+          Документ после правки ждёт паузу и индексируется один раз, когда правки стихли.{#if canCheck}{" "}«Проверить сейчас» не ждёт паузы.{/if}
         </p>
       {/if}
 
@@ -198,14 +209,14 @@
               {#if last.error}<p>{last.error}</p>{/if}
               {#if last.report?.problem_paths?.length}<ul>{#each last.report.problem_paths as path}<li class="mono">{path}</li>{/each}</ul>{/if}
             {:else if !app.indexingHistoryLoading}
-              <p>Подтверждённый итог недоступен: проход ещё не выполнялся или bars перезапускался. Это не подтверждает, что индекс актуален{blocked ? "." : ", — нажмите «Проверить сейчас»."}</p>
+              <p>Подтверждённый итог недоступен: проход ещё не выполнялся или bars перезапускался. Это не подтверждает, что индекс актуален{canCheck ? ", — нажмите «Проверить сейчас»." : blocked ? "." : ", — нажмите «Повторить»."}</p>
             {/if}
           </div>
         </div>
       {/if}
 
       {#if files.length}
-        <Banner kind="warn" title="Ошибок в документах: {files.length}" text={problems?.rebuild_not_applied ? "Полная переиндексация не применена. Старый индекс сохранён. Устраните причину и повторите переиндексацию." : problems?.last_error ? "Проверка остановлена. Предыдущие обновления документов сохранены; оставшиеся документы ещё нужно проверить." : "Обновление завершено с ошибками в документах. Предыдущие версии документов с ошибками сохранены, если они были в индексе."}>
+        <Banner kind="warn" title="Ошибок в документах: {files.length}" text={running ? "Предыдущие версии документов с ошибками сохранены, если они были в индексе." : problems?.rebuild_not_applied ? "Полная переиндексация не применена. Старый индекс сохранён. Устраните причину и повторите переиндексацию." : problems?.last_error ? "Проверка остановлена. Предыдущие обновления документов сохранены; оставшиеся документы ещё нужно проверить." : "Обновление завершено с ошибками в документах. Предыдущие версии документов с ошибками сохранены, если они были в индексе."}>
           <button class="btn sm" onclick={() => problems?.rebuild_not_applied ? app.retryRebuild(project.path) : app.reindexCheck(project.path)}>Повторить</button>
         </Banner>
         <div class="panel">
@@ -252,7 +263,7 @@
         </p>
       {/if}
 
-      {#if !running && !queued && !blocked && !files.length && !problems?.last_error}
+      {#if canCheck}
         <div class="panel">
           <div class="cb">
             <div class="hrow">
@@ -272,12 +283,15 @@
 
 <style>
   main { overflow-y: auto; min-height: 0; }
-  .page { max-width: 820px; margin: 0 auto; padding: 28px 32px 60px; }
-  .page h1 { font-size: var(--fs-2xl); margin: 0 0 4px; }
+  /* Пути Windows без пробелов переносятся в любом месте, иначе распирают страницу вширь. */
+  .page { max-width: 820px; margin: 0 auto; padding: 28px 32px 60px; overflow-wrap: anywhere; }
+  .page h1 { font-size: var(--fs-2xl); margin: 0 0 4px; width: fit-content; }
+  /* Счётчик, плитки и кнопки короткие: перенос в любом месте рвал бы их по буквам. */
+  .big, .stats, .hrow.base > .muted, button { overflow-wrap: normal; }
   .lead { color: var(--muted); margin: 0 0 18px; }
   .base { align-items: baseline; }
   .big { font-size: 30px; font-weight: 700; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px; margin: 14px 0; }
   .stat { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 9px 12px; }
   .stat small { display: block; color: var(--muted); font-size: var(--fs-sm); }
   .stat b { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }

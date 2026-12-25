@@ -103,8 +103,8 @@
     // Сверка с диском внутри attach читает состояние буфера: эффект от него зависеть не должен.
     const attached = untrack(() => editors.attach(root, path, seed));
     buffer = attached;
-    // Переименованный буфер (путь у него уже новый) отцепляется после нового attach: иначе чистый удалится в промежутке.
-    return () => { if (attached.path === path) editors.detach(attached); else queueMicrotask(() => editors.detach(attached)); };
+    // Отцепление — после нового attach: при повторном открытии и переименовании чистый буфер иначе удалился бы в промежутке вместе с отменой.
+    return () => queueMicrotask(() => editors.detach(attached));
   });
   /** Название переименованного документа: `doc` при этом не заменяется, чтобы редактор не создавался заново. */
   let renamedTitle = $state<string | null>(null);
@@ -142,12 +142,22 @@
     const seed = initial;
     if (!seed?.hit.focusEditor || seed === focusedSeed || !doc || doc.missing || !editor || !buffer || buffer.status === "loading") return;
     focusedSeed = seed;
+    focusEditor();
+  });
+  // «Создать файл»: нажатая кнопка исчезает, фокус переходит в редактор, когда он принимает ввод.
+  let focusWanted = $state(false);
+  $effect(() => {
+    if (!focusWanted || !editor || !buffer || buffer.status === "loading") return;
+    focusWanted = false;
+    focusEditor();
+  });
+  function focusEditor() {
     void tick().then(() => {
       editor?.focus();
       // Новая вкладка Dockview скрыта, пока не расставлена в следующем кадре.
       if (!section?.contains(document.activeElement)) requestAnimationFrame(() => editor?.focus());
     });
-  });
+  }
   const clampHeight = (value: number) => Math.max(48, Math.min(value, (section?.clientHeight ?? 400) * 0.7));
   function resizeBacklinks(event: PointerEvent) {
     event.preventDefault();
@@ -195,7 +205,10 @@
   }
   /** Файла нет — открываем пустой черновик; на диске он появится при первой правке (editor-design.md, Т-32). */
   function createFile() {
-    if (doc) doc = { ...doc, text: "", missing: false };
+    if (!doc) return;
+    setSource(true);
+    doc = { ...doc, text: "", missing: false };
+    focusWanted = true;
   }
   function scroll(line: number) {
     if (source) { if (line > 0) editor?.scrollToLine(line); return; }
@@ -210,11 +223,11 @@
   /** «Исходный текст / рендер»: кнопка с глазом и команда; правки при переключении записываются. */
   async function togglePreview() {
     // Редактор и рендер сменяют друг друга в DOM: без возврата фокуса следующая клавиша ушла бы мимо документа.
-    const focused = section.contains(document.activeElement);
+    const focused = !!section?.contains(document.activeElement);
     setSource(!source);
     void buffer?.save();
     await tick();
-    if (focused && !section.contains(document.activeElement)) section.focus({ preventScroll: true });
+    if (focused && !section?.contains(document.activeElement)) section?.focus({ preventScroll: true });
   }
   /** «Сохранить сейчас»: после ошибки записи — повтор. */
   function saveNow() { return buffer?.status === "error" ? buffer.retry() : buffer?.save(); }
@@ -320,7 +333,7 @@
   {:else if !doc}<p role="status">Чтение…</p>
   {:else if doc.missing}<p role="alert">Файл не найден, возможно, его удалили.</p>
     {#if hit.fromSearch}<button onclick={() => { app.openSearch(); void app.search(); }}>Обновить выдачу</button>
-    {:else}<button onclick={closeTab}>Закрыть вкладку</button> <button onclick={createFile} title="Пустой документ; файл появится на диске при первой правке">Создать файл</button>{/if}
+    {:else}<button onclick={closeTab}>{app.documentWindow ? "Закрыть окно" : "Закрыть вкладку"}</button> <button onclick={createFile} title="Пустой документ; файл появится на диске при первой правке">Создать файл</button>{/if}
   {:else}
     {#if buffer && (buffer.status === "error" || buffer.status === "conflict" || buffer.status === "deleted" || buffer.status === "readonly")}
       <p class="banner" role="alert" data-status={buffer.status}>{buffer.unread ? `Файл не прочитан: ${buffer.message}` : buffer.message}
@@ -328,7 +341,7 @@
         {:else if buffer.status === "error"} Черновик остался в окне, он не записан. <button onclick={() => void buffer?.retry()}>Повторить</button>
         {:else if buffer.status === "deleted"} {buffer.dirty ? "Правки остались в окне, пока вы не выберете." : "Текст остался в окне."}
           <button onclick={() => void buffer?.restore()}>Записать заново</button>
-          <button onclick={closeDeleted}>{buffer.dirty ? "Отбросить правки" : "Закрыть вкладку"}</button>
+          <button onclick={closeDeleted}>{buffer.dirty ? "Отбросить правки" : app.documentWindow ? "Закрыть окно" : "Закрыть вкладку"}</button>
         {:else if buffer.status === "conflict"} Правки в окне не записываются, пока вы не выберете версию.
           <button onclick={() => void buffer?.keepMine()}>Оставить мою версию</button>
           <button onclick={() => void buffer?.takeDisk()}>Взять версию с диска</button>
@@ -391,7 +404,8 @@
   .tool-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); } .tool-toggle { font-size: var(--fs-xs); }
   .cheat { padding: 6px 10px; font-size: var(--fs-sm); line-height: 1.7; background: var(--panel-2); border-bottom: 1px solid var(--line); } .cheat code { font: var(--fs-xs) var(--mono); } .cheat button { float: right; }
   .status { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; } .status[data-status="error"], .status[data-status="conflict"] { color: var(--bad); }
-  .banner { margin: 0; padding: 6px 10px; font-size: var(--fs-sm); background: var(--accent-soft); border-bottom: 1px solid var(--line); } .banner button { color: var(--accent-text); text-decoration: underline; }
+  /* `display` и радиус перебивают общий `.banner` из states.css: его flex уводил кнопки узкой панели за край. */
+  .banner { display: block; border-radius: 0; margin: 0; padding: 6px 10px; font-size: var(--fs-sm); background: var(--accent-soft); border-bottom: 1px solid var(--line); } .banner button { color: var(--accent-text); text-decoration: underline; white-space: nowrap; }
   .md { font-size: var(--fs-sm); line-height: 1.65; overflow-wrap: anywhere; } .md :global(h1) { font-size: var(--fs-md); } .md :global(h2), .md :global(h3) { font-size: var(--fs-base); }
   .md :global(.a) { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
   .md :global(span.a) { text-decoration: none; }

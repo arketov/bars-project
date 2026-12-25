@@ -178,16 +178,43 @@ describe("операции с файлами и папками", () => {
     const el = document.createElement("div"); document.body.append(el);
     const dialog = mount(EntryDialog, { target: el }); flushSync();
     expect(el.textContent).toContain("Файл: a/x.md");
-    expect(el.textContent).toContain("Перед переименованием bars покажет, какие ссылки изменятся.");
+    expect(el.textContent).toContain("Если изменятся ссылки, bars покажет их перед переименованием.");
+    expect(el.querySelector('button[type="submit"]')!.textContent).toBe("Переименовать");
     const input = el.querySelector("input")!;
     input.value = "z.md"; input.dispatchEvent(new Event("input", { bubbles: true })); flushSync();
+    api.entryPlanMove.mockResolvedValueOnce({ status: "ok", path: "docs/a/z.md", token: "links", documents: [{ path: "docs/root.md", edits: 1 }], warnings: [] });
     el.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(document.activeElement).toBe(el.querySelector('button[type="submit"]')));
-    expect(el.textContent).toContain("Ссылки править не нужно.");
-    expect(el.textContent).not.toContain("Перед переименованием");
+    expect(el.textContent).toContain("Документов с правками ссылок: 1.");
+    expect(el.textContent).not.toContain("Если изменятся ссылки");
     api.entryMove.mockResolvedValueOnce({ status: "error", kind: "exists", message: "уже есть в этой папке" });
     el.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    expect(api.entryMove).toHaveBeenLastCalledWith(project.path, "docs/a/x.md", "docs/a", "z.md", "links");
+    // Без правок ссылок переименование идёт сразу, а отказ виден в диалоге у поля.
+    input.value = "y.md"; input.dispatchEvent(new Event("input", { bubbles: true })); flushSync();
+    api.entryMove.mockResolvedValueOnce({ status: "error", kind: "invalid_move", message: "документы изменились" });
+    input.blur();
+    el.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    expect(el.querySelector('[role="alert"]')!.textContent).toBe("документы изменились");
+    expect(api.entryMove).toHaveBeenLastCalledWith(project.path, "docs/a/x.md", "docs/a", "y.md", "snapshot");
+    await unmount(dialog); el.remove();
+  });
+
+  it("перемещение без правок ссылок всё равно показывает второй шаг", async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+    entries.open("move", "a/x.md");
+    const el = document.createElement("div"); document.body.append(el);
+    const dialog = mount(EntryDialog, { target: el }); flushSync();
+    expect(el.textContent).toContain("Перед перемещением bars покажет, какие ссылки изменятся.");
+    expect(el.querySelector('button[type="submit"]')!.textContent).toBe("Проверить ссылки");
+    const select = el.querySelector("select")!;
+    select.value = "a/b"; select.dispatchEvent(new Event("change", { bubbles: true })); flushSync();
+    el.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(el.textContent).toContain("Ссылки править не нужно."));
+    expect(el.querySelector('button[type="submit"]')!.textContent).toBe("Переместить");
+    expect(api.entryMove).not.toHaveBeenCalled();
     await unmount(dialog); el.remove();
   });
 
@@ -279,11 +306,12 @@ describe("операции с файлами и папками", () => {
     api.entryMove.mockResolvedValue({ status: "ok", path: "docs/a/z.md" });
     entries.open("rename", "a/x.md");
     await entries.submit("z.md");
-    expect(api.entryMove).not.toHaveBeenCalled();
-    await entries.submit("z.md");
-    expect(api.entryMove).toHaveBeenLastCalledWith(project.path, "docs/a/x.md", "docs/a", "z.md", "snapshot");
+    expect(api.entryPlanMove).toHaveBeenCalledTimes(1);
+    expect(api.entryMove).toHaveBeenCalledExactlyOnceWith(project.path, "docs/a/x.md", "docs/a", "z.md", "snapshot");
+    expect(entries.request).toBeNull();
     entries.open("move", "a/x.md");
     await entries.submit("a/b");
+    expect(api.entryMove).toHaveBeenCalledTimes(1);
     await entries.submit("a/b");
     expect(api.entryMove).toHaveBeenLastCalledWith(project.path, "docs/a/x.md", "docs/a/b", "x.md", "snapshot");
     expect([...app.selected]).toEqual(["a/x.md"]);
@@ -292,7 +320,6 @@ describe("операции с файлами и папками", () => {
   it("файл корня: родитель — корень документации", async () => {
     api.entryMove.mockResolvedValue({ status: "ok", path: "docs/r.md" });
     entries.open("rename", "./root.md");
-    await entries.submit("r.md");
     await entries.submit("r.md");
     expect(api.entryMove).toHaveBeenCalledWith(project.path, "docs/root.md", "docs", "r.md", "snapshot");
   });
@@ -359,7 +386,7 @@ describe("операции с файлами и папками", () => {
   it("частичная неудача остаётся списком в диалоге; повтор не перемещает второй раз", async () => {
     api.entryMove.mockResolvedValue({status:"partial",path:"docs/a/z.md",updated:["docs/root.md"],failed:[{path:"docs/busy.md",reason:"Файл занят"}]});
     entries.open("rename","a/x.md");
-    await entries.submit("z.md"); await entries.submit("z.md");
+    await entries.submit("z.md");
     expect(entries.report).toEqual([{path:"docs/busy.md",reason:"Файл занят"}]);
     expect(entries.request).not.toBeNull();
     await entries.submit("z.md");
@@ -367,13 +394,39 @@ describe("операции с файлами и папками", () => {
     expect(entries.request).toBeNull();
   });
 
+  const withLinks = (token: string) => ({ status: "ok", path: "docs/a/z.md", token, documents: [{ path: "docs/root.md", edits: 1 }], warnings: [] });
+
   it("новое имя требует нового плана, отказ применения сбрасывает прежний", async () => {
+    api.entryPlanMove.mockResolvedValueOnce(withLinks("first")).mockResolvedValueOnce(withLinks("second"));
     entries.open("rename","a/x.md");
     await entries.submit("z.md"); await entries.submit("other.md");
     expect(api.entryMove).not.toHaveBeenCalled();
     api.entryMove.mockResolvedValue({status:"error",kind:"invalid_move",message:"документы изменились"});
     await entries.submit("other.md");
+    expect(api.entryMove).toHaveBeenLastCalledWith(project.path, "docs/a/x.md", "docs/a", "other.md", "second");
     expect(entries.preview).toBeNull(); expect(entries.error).toContain("изменились");
+  });
+
+  it("переименование с предупреждением ждёт второго нажатия; без правок токен берётся из нового плана", async () => {
+    api.entryMove.mockResolvedValue({ status: "ok", path: "docs/a/y.md" });
+    api.entryPlanMove.mockResolvedValueOnce({ status: "ok", path: "docs/a/z.md", token: "warned", documents: [], warnings: [{ path: "docs/root.md", line: 3 }] });
+    entries.open("rename", "a/x.md");
+    await entries.submit("z.md");
+    expect(api.entryMove).not.toHaveBeenCalled();
+    expect(entries.preview?.token).toBe("warned");
+    await entries.submit("y.md");
+    expect(api.entryMove).toHaveBeenCalledExactlyOnceWith(project.path, "docs/a/x.md", "docs/a", "y.md", "snapshot");
+  });
+
+  it("смена проекта, пока считается план, отменяет переименование без второго шага", async () => {
+    api.entryPlanMove.mockImplementationOnce(async () => {
+      app.current = "C:/Другой";
+      return { status: "ok", path: "docs/a/z.md", token: "snapshot", documents: [], warnings: [] };
+    });
+    entries.open("rename", "a/x.md");
+    await entries.submit("z.md");
+    expect(api.entryMove).not.toHaveBeenCalled();
+    expect(entries.error).toContain("Проект изменился");
   });
 
   it("смена проекта или корня после открытия диалога блокирует запись", async () => {

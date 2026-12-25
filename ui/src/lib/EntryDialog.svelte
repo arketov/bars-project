@@ -106,7 +106,7 @@
         <p class="hint">{folder ? "Папка попадёт в корзину ОС, её" : "Файл попадёт в корзину ОС, его"} можно восстановить оттуда.</p>
       {/if}
       {#if !entries.report && warnsAboutLinks && !preview}
-        <p class="hint warn">Перед {request.action === "rename" ? "переименованием" : "перемещением"} bars покажет, какие ссылки изменятся.</p>
+        <p class="hint warn">{request.action === "rename" ? "Если изменятся ссылки, bars покажет их перед переименованием." : "Перед перемещением bars покажет, какие ссылки изменятся."}</p>
       {/if}
       {#if !entries.report && preview}
         {#if preview.documents.length}
@@ -120,7 +120,7 @@
       {#if entries.error}<p role="alert" class="error">{entries.error}</p>{/if}
       <footer>
         <button type="button" class="ghost" bind:this={cancelButton} disabled={entries.busy} onclick={() => entries.cancel()}>{entries.report ? "Закрыть" : "Отмена"}</button>
-        {#if !entries.report}<button type="submit" bind:this={submitButton} class="btn" class:danger={request.action === "trash"} disabled={entries.busy || unchanged || (deleting && entries.deleteState === "loading")}>{(request.action === "rename" || request.action === "move") && !preview ? "Проверить ссылки" : submitLabel[request.action]}</button>{/if}
+        {#if !entries.report}<button type="submit" bind:this={submitButton} class="btn" class:danger={request.action === "trash"} disabled={entries.busy || unchanged || (deleting && entries.deleteState === "loading")}>{request.action === "move" && !preview ? "Проверить ссылки" : submitLabel[request.action]}</button>{/if}
       </footer>
     </form>
   </dialog>

@@ -3,6 +3,7 @@
   import { commandAdapter } from './command-adapters';
   import { mcpHistory, mcpHistoryControl, mcpHistoryLegacy, mcpHistoryDiagnostics, mcpHistoryOptions } from "./api";
   import { duration, incompleteness, localTime, outcomes, parameters, periodBounds, quantity, status, value, type Attempt, type HistoryFilter, type HistoryPage, type HistoryDiagnostics } from "./mcp-history";
+  import { plural } from "./format";
   import type { McpStatistic } from "./mcp-statistics";
   let { loadHistory = mcpHistory, controlHistory = mcpHistoryControl, loadLegacy = mcpHistoryLegacy, loadDiagnostics = mcpHistoryDiagnostics, loadOptions = mcpHistoryOptions }: {
     loadHistory?: typeof mcpHistory; controlHistory?: typeof mcpHistoryControl;
@@ -105,7 +106,16 @@
     const id = selected?.id; selectionVersion++; selected = null; await tick();
     (document.getElementById(`mcp-call-${id}`) ?? document.getElementById("mcp-list-title"))?.focus();
   }
+  // Кнопка выключается на время запроса и теряет фокус; «Повторить» и «Ещё 50» после ответа могут и исчезнуть.
+  async function keep(el: HTMLElement, run: () => Promise<void>) {
+    const root = el.closest(".mcp-page");
+    await run();
+    await tick();
+    if (document.activeElement !== document.body) return;
+    (el.isConnected ? el : root?.querySelector<HTMLElement>(".error button") ?? root?.querySelector<HTMLElement>("#mcp-list-title"))?.focus({ preventScroll: true });
+  }
   async function manage(enabled?: boolean, clear = false) {
+    const was = document.activeElement as HTMLElement | null;
     managing = true; error = "";
     optionsVersion++; clearTimeout(optionsTimer);
     ++generation; busy = false; selectionVersion++; selected = null;
@@ -115,9 +125,13 @@
       if (clear) { confirmClear = false; legacy = null; projectHints = []; sessionHints = []; page = null; updated = null; }
       else if (page && enabled !== undefined) page = { ...page, enabled };
       await load(false, false, true);
-      await tick(); if (clear) clearButton?.focus();
     } catch (e) { error = `Изменение истории не сохранено: ${message(e)}`; }
-    finally { managing = false; }
+    finally {
+      managing = false;
+      // Фокус возвращается, когда управление снова включено; кнопка подтверждения к этому времени убрана.
+      await tick();
+      if (document.activeElement === document.body) (was?.isConnected ? was : clearButton)?.focus({ preventScroll: true });
+    }
   }
   async function readLegacy() {
     legacyBusy = true; legacyError = "";
@@ -133,7 +147,7 @@
 
 <svelte:window onkeydown={e => { if (!e.defaultPrevented && !document.querySelector('dialog[open], [role="menu"]') && (!document.querySelector('.workspace') || e.target instanceof HTMLElement && e.target.closest('.mcp-page')) && e.key === "Escape") { if (confirmClear && !managing) { e.preventDefault(); void cancelClear(); } else if (selected) { e.preventDefault(); void close(); } } }} />
 <div class="mcp-page" data-command-blocked={confirmClear || undefined} use:commandAdapter={{ 'mcp.clear': { run: askClear, reason: () => managing ? 'Операция выполняется' : undefined } }}>
-  <header><div><h1>Статистика MCP</h1><p class="muted">Отдельные вызовы: что запрошено, что применено и чем закончилось.</p></div><button class="ghost" onclick={() => load()} disabled={busy || managing}>Обновить</button></header>
+  <header><div><h1>Статистика MCP</h1><p class="muted">Отдельные вызовы: что запрошено, что применено и чем закончилось.</p></div><button class="ghost" onclick={e => keep(e.currentTarget, () => load())} disabled={busy || managing}>Обновить</button></header>
   <p class="muted small">{updated ? `Обновлено: ${localTime(updated)}` : busy ? "Загрузка истории…" : "Свежие данные не получены"}. Даты и время — местные ({Intl.DateTimeFormat().resolvedOptions().timeZone}).</p>
   <div class="filters">
     <label>Период<select aria-label="Период" bind:value={period} onchange={() => change()} disabled={managing}><option value="day">Последние 24 часа</option><option value="today">Сегодня</option><option value="week">Последние 7 дней</option></select></label>
@@ -145,16 +159,16 @@
   <datalist id="mcp-projects">{#each projectHints as path}<option value={path}></option>{/each}</datalist><datalist id="mcp-sessions">{#each sessionHints as id}<option value={id}></option>{/each}</datalist>
   <div class="filter-extra"><label class="inline"><input type="checkbox" bind:checked={noProject} onchange={() => change(true)} disabled={managing} /> Без проекта</label><button class="ghost" onclick={reset} disabled={managing}>Сбросить фильтры</button><span class="muted small">Фильтр — точный путь или ID из подсказки. {optionsNote}</span></div>
   {#if note}<p role="status">{note}</p>{/if}
-  {#if error}<div class="error" role="alert">{error} <button class="ghost" onclick={() => load()} disabled={busy || managing}>Повторить</button></div>{/if}
+  {#if error}<div class="error" role="alert">{error} <button class="ghost" onclick={e => keep(e.currentTarget, () => load())} disabled={busy || managing}>Повторить</button></div>{/if}
   <p role="status" class="load-state">{busy ? stale ? "Обновление… Пока показано по прежним фильтрам." : loadingMore ? "Загрузка следующей страницы…" : page ? "Обновление истории…" : "Загрузка истории…" : stale ? "Показано по прежним фильтрам." : ""}</p>
   {#if diag && (diag.lost_events || diag.last_storage_error)}<p class="warning" role="status">История неполна: потеряно событий текущего процесса — {diag.lost_events}. Причина: {diag.last_storage_error === "writer_capacity_exceeded" ? "превышен лимит записи" : diag.last_storage_error ? "хранилище недоступно" : "не записана"}. Потери предыдущего запуска неизвестны.</p>{/if}
   {#if diagnosticsError && error}<p class="warning">{diagnosticsError}</p>{/if}
   {#if page}
     {#if !page.enabled}<p class="warning">Сбор выключен. Прежние записи доступны; новые вызовы не сохраняются.</p>{/if}
     <section class="summary panel" class:stale aria-label="Сводка выборки" aria-busy={busy}>
-      <div><b>{page.summary.calls}</b><span>вызовов по фильтрам</span><small>{page.summary.success} успех · {page.summary.running} выполняется</small></div>
-      <div><b>{page.summary.errors}</b><span>ошибок</span><small>{page.summary.unknown} исход неизвестен · {page.summary.empty_success} пустых успехов</small></div>
-      <div><b>{page.summary.timed_calls ? duration(Math.round(page.summary.total_ms / page.summary.timed_calls)) : "Не записано"}</b><span>средняя длительность</span><small>по {page.summary.timed_calls} вызовам с известной длительностью</small></div>
+      <div><b>{page.summary.calls}</b><span>{plural(page.summary.calls, ["вызов", "вызова", "вызовов"])} по фильтрам</span><small>успешно: {page.summary.success} · выполняется: {page.summary.running}</small></div>
+      <div><b>{page.summary.errors}</b><span>{plural(page.summary.errors, ["ошибка", "ошибки", "ошибок"])}</span><small>исход неизвестен: {page.summary.unknown} · пустых успехов: {page.summary.empty_success}</small></div>
+      <div><b>{page.summary.timed_calls ? duration(Math.round(page.summary.total_ms / page.summary.timed_calls)) : "Не записано"}</b><span>средняя длительность</span><small>по {page.summary.timed_calls} {plural(page.summary.timed_calls, ["вызову", "вызовам", "вызовам"])} с известной длительностью</small></div>
     </section>
     <div class:has-detail={selected !== null} class="call-layout">
       <section class="call-list panel" class:stale aria-label="Список вызовов" aria-busy={busy}>
@@ -165,7 +179,7 @@
             <time>{localTime(a.started)}</time><span><strong>{a.tool}</strong><small>{a.project_name ?? (a.project || "Без проекта")}</small><small>{a.project}</small><span class:bad={a.outcome === "error"} class="status-label">{status(a)}</span></span><span class="metrics">{quantity(a)}<small>{duration(a.duration_ms)}</small></span>
           </button>
         {/each}
-        <footer><span>Показано {page.records.length} из {page.summary.calls}</span>{#if page.next}<button class="ghost" onclick={() => load(true)} disabled={busy || managing || stale}>Ещё 50</button>{/if}</footer>
+        <footer><span>Показано {page.records.length} из {page.summary.calls}</span>{#if page.next}<button class="ghost" onclick={e => keep(e.currentTarget, () => load(true))} disabled={busy || managing || stale}>Ещё 50</button>{/if}</footer>
       </section>
       {#if selected}
         <section class="call-detail panel" aria-label="Подробности вызова">
@@ -192,7 +206,7 @@
     <button class="ghost danger" bind:this={clearButton} onclick={askClear} disabled={busy || managing}>Очистить всю историю</button>
     {#if confirmClear}<section class="confirm" role="group" aria-label="Подтверждение очистки"><p>Удалить историю всех проектов и сессий, включая прежние агрегаты? Исполнение инструментов продолжится. Отменить удаление нельзя.</p><button class="ghost" bind:this={cancelButton} onclick={cancelClear} disabled={managing}>Отмена</button> <button class="ghost danger" onclick={() => manage(undefined, true)} disabled={managing}>Удалить всю историю</button></section>{/if}
   </details>
-  <details class="legacy"><summary>Прежние агрегаты без подробностей · отдельно</summary><p class="muted">Все сохранившиеся старые агрегаты за срок хранения. Не входят в сводку и фильтры отдельных вызовов; параметры восстановить нельзя.</p><button class="ghost" onclick={readLegacy} disabled={legacyBusy || managing}>Загрузить прежние агрегаты</button>{#if legacyError}<p role="alert">{legacyError}</p>{/if}{#if legacy}<p>{legacy.length ? `${legacy.length} агрегатов` : "Прежних агрегатов нет"}</p>{#each legacy as row}<div class="legacy-row"><b>{row.tool}</b> · {row.calls} вызовов · {row.errors} ошибок · {duration(row.calls ? Math.round(row.total_ms / row.calls) : null)}<small>{row.project || "Без проекта"} · {row.session}<br />{localTime(row.first)} — {localTime(row.last)}</small></div>{/each}{/if}</details>
+  <details class="legacy"><summary>Прежние агрегаты без подробностей · отдельно</summary><p class="muted">Все сохранившиеся старые агрегаты за срок хранения. Не входят в сводку и фильтры отдельных вызовов; параметры восстановить нельзя.</p><button class="ghost" onclick={e => keep(e.currentTarget, readLegacy)} disabled={legacyBusy || managing}>Загрузить прежние агрегаты</button>{#if legacyError}<p role="alert">{legacyError}</p>{/if}{#if legacy}<p>{legacy.length ? `${legacy.length} ${plural(legacy.length, ["агрегат", "агрегата", "агрегатов"])}` : "Прежних агрегатов нет"}</p>{#each legacy as row}<div class="legacy-row"><b>{row.tool}</b> · {row.calls} {plural(row.calls, ["вызов", "вызова", "вызовов"])} · {row.errors} {plural(row.errors, ["ошибка", "ошибки", "ошибок"])} · {duration(row.calls ? Math.round(row.total_ms / row.calls) : null)}<small>{row.project || "Без проекта"} · {row.session}<br />{localTime(row.first)} — {localTime(row.last)}</small></div>{/each}{/if}</details>
   <p class="muted small coverage">{page?.coverage ?? "Учитываются допущенные вызовы на worker. Отсутствие записи не доказывает отсутствие вызова."}</p>
 </div>
 

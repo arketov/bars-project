@@ -15,7 +15,7 @@
   import GlobalSearch from "./GlobalSearch.svelte";
   import MiniGraph from "./MiniGraph.svelte";
   import Icon from "./Icon.svelte";
-  import { decodeLayout, defaultLayout, defaultSidebar, documentId, encodeLayout, WorkspaceZones, layoutKey, legacyLayoutKey, panelTitles, type PanelKind, type PanelParams } from "./workspace-layout";
+  import { decodeLayout, defaultLayout, defaultSidebar, documentId, encodeLayout, WorkspaceZones, layoutKey, legacyLayoutKey, panelTitles, type MoveSide, type PanelKind, type PanelParams } from "./workspace-layout";
   import { messages } from "./workspace-messages";
   import CommandPalette from './CommandPalette.svelte';
   import { workspaceCommands } from './workspace-commands';
@@ -224,9 +224,9 @@
     incoming = doc;
     // В раскладку попадает только адрес фрагмента; SearchHit может содержать текст документа.
     // Документ worktree — своя вкладка: `project` вкладки — ключ вида, id получает суффикс `:wt:имя`.
-    const { path, title, first_line, last_line, column, length, wt } = doc.hit;
+    const { path, title, first_line, last_line, column, length, wt, fromSearch, terms } = doc.hit;
     const viewProject = viewKey(current, wt);
-    const baseId = wt ? `${documentId(path)}:wt:${wt}` : documentId(path), params: PanelParams = { kind: "document", project: viewProject, hit: { path, title, first_line, last_line, column, length, ...(wt ? { wt } : {}) } };
+    const baseId = wt ? `${documentId(path)}:wt:${wt}` : documentId(path), params: PanelParams = { kind: "document", project: viewProject, hit: { path, title, first_line, last_line, column, length, ...(wt ? { wt } : {}), ...(fromSearch ? { fromSearch } : {}), ...(terms ? { terms } : {}) } };
     let panel = api.panels.find(p => p.params?.kind === "document" && p.params?.hit?.path === path && p.params?.project === viewProject);
     if (panel) panel.api.updateParameters(params);
     else {
@@ -251,10 +251,15 @@
     if (project !== current) return;
     restoring = true; defaultLayout(api); zones.restore(); sidebar = { ...defaultSidebar }; restoring = false; persist(); menu = false;
   }
-  function move(position: "left" | "right" | "top" | "bottom") {
+  /** В соседнюю группу с этой стороны; без соседа — новая группа из этой вкладки. */
+  function move(side: MoveSide) {
     const panel = api.activePanel;
-    const target = api.panels.find(p => p.group !== panel?.group) ?? api.panels.find(p => p !== panel);
-    if (panel && target) panel.api.moveTo({ group: target.group, position });
+    if (panel) {
+      const next = zones.neighbour(panel.group, side);
+      if (next) panel.api.moveTo({ group: next, position: "center" });
+      else if (panel.group.panels.length > 1) panel.api.moveTo({ group: panel.group, position: side });
+      else app.flash("В эту сторону переносить некуда");
+    }
     menu = false;
     menuButton.focus();
   }
@@ -315,10 +320,11 @@
       closeEmptyGroups: true,
       // 3.2.5: полосы 48 px и превью задаёт приложение; корневая полоса (без «center») не участвует.
       dropPositionResolver: { resolve: ({ x, y, width, height, zones: accepted, event }) => {
-        if (!accepted.has("center") || !zones) return null;
-        const under = document.elementFromPoint(event.clientX, event.clientY);
-        const group = under && api.groups.find(g => g.element.contains(under));
-        if (!group) return null;
+        // До 1100 px активная панель накрывает все группы: деление под ней не видно, переносит только полоса вкладок.
+        if (!accepted.has("center") || !zones || window.innerWidth <= 1100) return null;
+        const group = zones.groupAt(event.clientX, event.clientY);
+        // Цель всего дока (разделители групп) шире группы, а клетки считаются от её размеров.
+        if (!group || Math.abs(width - group.element.offsetWidth) > 2) return null;
         const position = zones.cell(group, x, y, width, height);
         if (position === "right") host.style.setProperty("--zone-preview", `${zones.previewWidth()}px`);
         return { position };
@@ -342,7 +348,8 @@
             tab.element.querySelector<HTMLElement>(".dv-default-tab-action")?.click();
           });
           if (params.params.kind !== "document") return;
-          let path: string = params.params.hit.path;
+          // Состояние, а не переменная: цветная точка ниже следует за переносом документа в другую папку.
+          let path = $state<string>(params.params.hit.path);
           tab.element.title = path;
           renamed = params.api.onDidParametersChange((next) => {
             const moved = (next as unknown as PanelParams).hit?.path;
@@ -517,7 +524,7 @@
   nav { display: flex; align-items: center; gap: 12px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
     .workspace-brand { display: flex; align-items: center; gap: 7px; margin-right: 12px; color: var(--text); font-size: var(--fs-md); }
     .logo { width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-size: var(--fs-lg); font-weight: 800; }
-  nav button { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-sm); font-style: italic; } nav button:hover, nav button.active { color: var(--accent-text); }
+  nav button { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-sm); } nav button:hover, nav button.active { color: var(--accent-text); }
   .body { flex: 1; min-height: 0; display: flex; }
   .column { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
   .tree-host { flex: 1; min-height: 0; display: flex; }
@@ -533,8 +540,8 @@
   .split-width::after { top: 0; bottom: 0; left: -3px; right: -3px; }
   .dock { flex: 1; min-height: 0; min-width: 0; }
   .panels-menu { position: relative; } .menu { position: absolute; top: 24px; left: 0; z-index: 50; min-width: 190px; padding: 5px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); box-shadow: var(--shadow); }
-  .menu button { display: block; width: 100%; padding: 4px 8px; text-align: left; font-style: normal; } .menu button:hover { background: var(--accent-soft); }
-  .dock :global(.tab-wt) { flex: none; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 6px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 16px; font-style: normal; align-self: center; }
+  .menu button { display: block; width: 100%; padding: 4px 8px; text-align: left; } .menu button:hover { background: var(--accent-soft); }
+  .dock :global(.tab-wt) { flex: none; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 6px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-xs); line-height: 16px; align-self: center; }
   .dock :global(.tab-color) { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-right: 6px; align-self: center; }
   .dock :global(.dockview-theme-light), .dock :global(.dockview-theme-dark) {
     --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: var(--panel-2);
@@ -545,16 +552,16 @@
     --dv-separator-border: var(--line); --dv-tabs-container-scrollbar-color: var(--line-2); --dv-tabs-and-actions-container-height: 28px;
     --dv-tab-font-size: var(--fs-sm); --dv-drag-over-background-color: var(--accent-soft); --dv-drag-over-border-color: var(--accent);
   }
-  .dock :global(.dv-tab) { font-style: italic; }
   /* Список скрытых вкладок лежит поверх документа: без рамки и тени он сливается с ним. */
   .dock :global(.dv-tabs-overflow-container) { border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); }
-  /* Превью переноса: размер справа равен будущей зоне, подпись — место открытия (Т-43). */
-  .dock :global(.dv-drop-target-selection.dv-drop-target-right) { left: auto !important; right: 0; width: var(--zone-preview, 50%) !important; }
-  .dock :global(.dv-drop-target-selection)::after { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent-text); font-size: var(--fs-sm); font-style: italic; pointer-events: none; }
-  .dock :global(.dv-drop-target-selection.dv-drop-target-right)::after { content: "Откроется справа"; }
-  .dock :global(.dv-drop-target-selection.dv-drop-target-left)::after { content: "Откроется слева"; }
-  .dock :global(.dv-drop-target-selection.dv-drop-target-top)::after { content: "Откроется сверху"; }
-  .dock :global(.dv-drop-target-selection.dv-drop-target-bottom)::after { content: "Откроется снизу"; }
+  /* Превью переноса: размер справа равен будущей зоне, подпись — место открытия (Т-43). Только над содержимым: тем же классом Dockview подсвечивает половину вкладки. */
+  /* Подсветка стоит относительным позиционированием: к правому краю её прижимает только `left`, `right` не действует. */
+  .dock :global(.dv-content-container .dv-drop-target-selection.dv-drop-target-right) { left: calc(100% - var(--zone-preview, 50%)) !important; width: var(--zone-preview, 50%) !important; }
+  .dock :global(.dv-content-container .dv-drop-target-selection)::after { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent-text); font-size: var(--fs-sm); pointer-events: none; }
+  .dock :global(.dv-content-container .dv-drop-target-selection.dv-drop-target-right)::after { content: "Откроется справа"; }
+  .dock :global(.dv-content-container .dv-drop-target-selection.dv-drop-target-left)::after { content: "Откроется слева"; }
+  .dock :global(.dv-content-container .dv-drop-target-selection.dv-drop-target-top)::after { content: "Откроется сверху"; }
+  .dock :global(.dv-content-container .dv-drop-target-selection.dv-drop-target-bottom)::after { content: "Откроется снизу"; }
   .narrow-documents { display: none; }
   @media (max-width: 1100px) {
     /* Overlay Dockview содержит contain:layout paint: расширять нужно его, а не вложенный документ. */

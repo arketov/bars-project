@@ -59,3 +59,31 @@ it('несохранённый черновик переживает уход с
   expect(keybindings.draft).toBeNull();
   expect(document.body.textContent).not.toContain('Изменения не сохранены');
 });
+const ctrlS=(target:EventTarget=document.body,init:KeyboardEventInit={})=>{const event=new KeyboardEvent('keydown',{code:'KeyS',key:'ы',ctrlKey:true,bubbles:true,cancelable:true,...init});target.dispatchEvent(event);flushSync();return event;};
+it('Ctrl+S сохраняет по условиям кнопки: без изменений и при открытой записи — ничего', async()=>{
+  const save=vi.spyOn(keybindings,'save').mockResolvedValue();
+  component=mount(KeybindingsPage,{target:document.body});flushSync();
+  expect(button(document,'Сохранить сочетания').title).toBe('Ctrl+S (Ы)');
+  expect(ctrlS().defaultPrevented).toBe(true);expect(save).not.toHaveBeenCalled();
+  button(row('Глобальный поиск'),'Убрать').click();flushSync();
+  button(row('Настройки'),'Назначить').click();flushSync();
+  const dialog=document.querySelector<HTMLDialogElement>('[aria-label="Запись сочетания"]')!;
+  ctrlS(dialog);expect(save).not.toHaveBeenCalled();
+  button(dialog,'Отмена').click();flushSync();
+  expect(ctrlS(document.body,{shiftKey:true}).defaultPrevented).toBe(false);
+  expect(ctrlS(document.body,{repeat:true}).defaultPrevented).toBe(true);expect(save).not.toHaveBeenCalled();
+  ctrlS();
+  expect(save).toHaveBeenCalledTimes(1);expect(save).toHaveBeenCalledWith({'search.open':null},0,null);
+});
+it('Ctrl+S не действует, когда кнопка выключена формой настроек или клавишу уже забрали', async()=>{
+  const save=vi.spyOn(keybindings,'save').mockResolvedValue();
+  const form=document.createElement('fieldset');document.body.append(form);
+  component=mount(KeybindingsPage,{target:form});flushSync();
+  button(row('Глобальный поиск'),'Убрать').click();flushSync();
+  form.disabled=true;ctrlS();expect(save).not.toHaveBeenCalled();
+  form.disabled=false;
+  const taken=(event:Event)=>event.preventDefault();
+  document.body.addEventListener('keydown',taken);ctrlS(document.body);document.body.removeEventListener('keydown',taken);
+  expect(save).not.toHaveBeenCalled();
+  ctrlS();expect(save).toHaveBeenCalledTimes(1);
+});

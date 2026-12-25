@@ -83,3 +83,17 @@ describe("Логи", () => {
     expect(host.textContent).toContain("Нет записей выбранного уровня");
   });
 });
+
+describe("Фокус в логах", () => {
+  it("после «Обновить» фокус возвращается на кнопку", async () => {
+    let finish!: (value: LogSnapshot) => void;
+    read.mockResolvedValueOnce(rows()).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const host = show(); await settle();
+    const button = [...host.querySelectorAll("button")].find(b => b.textContent === "Обновить")!;
+    // Снятие фокуса до перерисовки повторяет браузер: выключенная кнопка его теряет, jsdom сам этого не делает.
+    button.focus(); button.click(); button.blur(); flushSync();
+    expect(button.disabled).toBe(true);
+    finish(rows()); await settle();
+    expect(document.activeElement).toBe(button);
+  });
+});

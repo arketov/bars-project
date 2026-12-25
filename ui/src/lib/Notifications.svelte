@@ -96,7 +96,7 @@
                 <p>ID: {item.epoch}:{op.id}</p><p>Начало: {time(op.started_at)}</p><p>Окончание: {op.finished_at ? time(op.finished_at) : "Подтверждённого итога нет"}</p>
                 {#if op.finished_at}<p>Длительность: {Math.max(0, (Date.parse(op.finished_at) - Date.parse(op.started_at)) / 1000).toLocaleString("ru-RU")} с · с постановки в очередь</p>{/if}
                 <p>Причина: {op.source === "explicit" ? "Явный запрос" : op.source === "watch" ? "Изменения файлов" : "Периодическая проверка"}</p>
-                {#if op.report}<p>Добавлено {op.report.added} · изменено {op.report.changed} · удалено {op.report.removed} · без изменений {op.report.unchanged} · ошибок {op.report.problems}</p><p>{op.report.index_applied ? "Результат применён к индексу" : "Сохранён прежний индекс"}</p>{/if}
+                {#if op.report}<p>Добавлено {op.report.added} · изменено {op.report.changed} · удалено {op.report.removed} · без изменений {op.report.unchanged} · ошибок {op.report.problems}</p><p>{op.kind === "scan" ? "Проверка файлов не изменяет индекс" : op.report.index_applied ? "Результат применён к индексу" : "Сохранён прежний индекс"}</p>{/if}
                 {#if op.error}<p>{op.error}</p>{/if}
                 {#if op.report?.problem_paths?.length}<p>Файлы с ошибками этой попытки ({op.report.problem_paths.length} из {op.report.problems}):</p><ul>{#each op.report.problem_paths as path}<li>{path}</li>{/each}</ul>{/if}
                 {#if !op.target_available || item.unknown}<p>Прежняя цель недоступна или исход неизвестен. Сохранён результат этой попытки.</p>{:else}<button class="details" onclick={() => visit(item)}>{item.project ? "Ход индексации проекта" : "Открыть модели"} →</button>{/if}
