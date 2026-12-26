@@ -1,6 +1,7 @@
 use crate::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, PoisonError};
 
 pub const GRAPH_SCHEMA_VERSION: u32 = 3;
 mod delta;
@@ -112,6 +113,38 @@ fn similarity_inputs(db: &Connection) -> Result<String, GraphError> {
     Ok(blake3::hash(&serde_json::to_vec(&(model, vectors))?)
         .to_hex()
         .to_string())
+}
+
+/// Предел числа баз в памяти хешей входов близости.
+const SIMILARITY_MEMO_LIMIT: usize = 64;
+/// Путь базы, метка входов и хеш; старые записи — в начале.
+static SIMILARITY_MEMO: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+
+/// `similarity_inputs` просматривает всю таблицу векторов, а статус спрашивают часто: хеш
+/// держится в памяти до смены метки входов. Без метки или файла базы — полный расчёт.
+fn memoized_similarity_inputs(db: &Connection, stamp: Option<&str>) -> Result<String, GraphError> {
+    let (Some(stamp), Some(path)) = (stamp, db.path().filter(|p| !p.is_empty())) else {
+        return similarity_inputs(db);
+    };
+    let known = SIMILARITY_MEMO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(p, s, _)| p == path && s == stamp)
+        .map(|(_, _, hash)| hash.clone());
+    if let Some(hash) = known {
+        return Ok(hash);
+    }
+    let hash = similarity_inputs(db)?;
+    let mut memo = SIMILARITY_MEMO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    memo.retain(|(p, _, _)| p != path);
+    if memo.len() >= SIMILARITY_MEMO_LIMIT {
+        memo.remove(0);
+    }
+    memo.push((path.into(), stamp.into(), hash.clone()));
+    Ok(hash)
 }
 
 pub fn validate(data: &Dataset) -> Result<(), GraphError> {
@@ -566,15 +599,16 @@ impl CacheBoost {
 pub fn status(db: &Connection) -> Result<GraphStatus, GraphError> {
     if db.is_autocommit() {
         let tx = db.unchecked_transaction()?;
-        let status = status_snapshot(&tx)?;
+        let status = status_snapshot(&tx, true)?;
         tx.commit()?;
         Ok(status)
     } else {
-        status_snapshot(db)
+        status_snapshot(db, false)
     }
 }
 
-fn status_snapshot(db: &Connection) -> Result<GraphStatus, GraphError> {
+/// `memo` — только для своей читающей транзакции: в чужой метка может оказаться незафиксированной.
+fn status_snapshot(db: &Connection, memo: bool) -> Result<GraphStatus, GraphError> {
     let exists: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='graph_meta')",
         [],
@@ -633,16 +667,24 @@ fn status_snapshot(db: &Connection) -> Result<GraphStatus, GraphError> {
             .map(|m| document_manifest(db).map(|current| &current != m))
             .transpose()?
             .unwrap_or(false);
-    let stamp_changed = if let Some(stamp) = revision_stamp(db)? {
-        meta(db, "published_input_stamp")?.as_deref() != Some(&stamp.input)
-    } else {
-        false
+    let input_stamp = revision_stamp(db)?.map(|stamp| stamp.input);
+    let stamp_changed = match &input_stamp {
+        Some(input) => meta(db, "published_input_stamp")?.as_ref() != Some(input),
+        None => false,
     };
-    let similarity_changed = stamp_changed
-        || match meta(db, "similarity_inputs")? {
-            Some(saved) => similarity_inputs(db)? != saved,
-            None => true,
-        };
+    // Без поколения близости результат не нужен: таблица векторов не просматривается.
+    let similarity_generated = layers
+        .get("similarity")
+        .is_some_and(|layer| layer.generation.is_some());
+    let similarity_changed = similarity_generated
+        && (stamp_changed
+            || match meta(db, "similarity_inputs")? {
+                Some(saved) => {
+                    let stamp = input_stamp.as_deref().filter(|_| memo);
+                    memoized_similarity_inputs(db, stamp)? != saved
+                }
+                None => true,
+            });
     for (name, layer) in &mut layers {
         // Старые сохранённые поколения: полнота смысла неизвестна даже после прохода.
         if layer.coverage.unit.is_empty() {

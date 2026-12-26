@@ -102,6 +102,9 @@ const FTS_SQL: &str = "CREATE VIRTUAL TABLE chunks_fts USING fts5(
 );
 CREATE VIRTUAL TABLE chunks_fts_vocab USING fts5vocab(chunks_fts, 'row');";
 
+/// Сколько файла индекса отображается в память соединения поиска, 256 МиБ.
+const SEARCH_MMAP_BYTES: i64 = 268_435_456;
+
 pub struct Index {
     conn: Connection,
     stemmer: TextStemmer,
@@ -168,6 +171,19 @@ impl Index {
     /// Соединение для чтения: им пользуются поиск и тесты.
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Отображает файл индекса в память этого соединения: им читают поиск и `like`. Проход по
+    /// векторам берёт страницы из файлового кэша системы, приватной памяти это не добавляет.
+    /// Отказ — не ошибка: чтение идёт обычным путём. Писателям отображение не мешает: подмена
+    /// индекса и удаление проекта ждут читателей под замком проекта, `VACUUM` индекс не получает,
+    /// а открытый файл (дельту тоже) Windows не даёт удалить и без отображения.
+    pub(crate) fn map_for_search(&self) {
+        let _ = self.conn.query_row(
+            &format!("PRAGMA mmap_size = {SEARCH_MMAP_BYTES}"),
+            [],
+            |row| row.get::<_, i64>(0),
+        );
     }
 
     /// Соединение для транзакционной публикации дополнительных слоёв индекса.

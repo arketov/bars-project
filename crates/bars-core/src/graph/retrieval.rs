@@ -4,7 +4,7 @@ use crate::{
     search::{SearchError, SearchRequest},
     storage::Index,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub fn expand(
     index: &Index,
@@ -49,6 +49,11 @@ pub fn expand_timed(
             r.get::<_, String>(3)?,
         ))
     })?;
+    // Узел по номеру объекта; из повторов берётся первый.
+    let mut nodes = HashMap::with_capacity(data.nodes.len());
+    for node in &data.nodes {
+        nodes.entry(&node.reference.id).or_insert(&node.reference);
+    }
     let mut ids = BTreeMap::new();
     let mut refs = BTreeMap::new();
     for row in rows {
@@ -58,9 +63,9 @@ pub fn expand_timed(
         };
         let key = format!("{}:{ordinal}:{hash}", source.docs_path);
         let reference = object_ref(&data.namespace, Kind::Chunk, &key, &hash);
-        if let Some(node) = data.nodes.iter().find(|n| n.reference.id == reference.id) {
-            ids.insert(node.reference.id.clone(), id);
-            refs.insert(id, node.reference.clone());
+        if let Some(&node) = nodes.get(&reference.id) {
+            ids.insert(node.id.clone(), id);
+            refs.insert(id, node.clone());
         }
     }
     let roots = seeds

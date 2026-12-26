@@ -718,6 +718,29 @@ fn vector_model_change_marks_similarity_and_aggregate_stale() {
     );
 }
 
+#[test]
+fn file_status_follows_input_revision_despite_remembered_similarity_hash() {
+    let (mut db, mut data, manifest) = setup();
+    data.similarity_state = LayerState::Ready;
+    store::publish(&mut db, &data, &manifest).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    db.execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+        .unwrap();
+    let file = Connection::open(path).unwrap();
+    for _ in 0..2 {
+        let status = store::status(&file).unwrap();
+        assert_eq!(status.layers["similarity"].freshness, Freshness::Current);
+    }
+    file.execute(
+        "INSERT INTO meta VALUES('model_fingerprint','new-model')",
+        [],
+    )
+    .unwrap();
+    let status = store::status(&file).unwrap();
+    assert_eq!(status.layers["similarity"].freshness, Freshness::Stale);
+}
+
 fn read_revision(db: &Connection) -> i64 {
     db.query_row(
         "SELECT read_revision FROM graph_revisions WHERE id=1",

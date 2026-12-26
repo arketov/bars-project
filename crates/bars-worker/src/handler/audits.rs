@@ -4,8 +4,10 @@
 //! заданием воркера: один аудит на проект, остальные ждут; модель не загружается, замок модели не
 //! берётся, индекс чанков читается под общим замком проекта, как у `get_duplicates`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bars_core::audits::{
     AuditKind, AuditStore, NewFinding, RunRow, RunStatus, ScheduleMode, Subject, docs_stamp,
@@ -38,6 +40,32 @@ const PAGE_MAX: i64 = 200;
 
 /// Как часто проверяется расписание.
 const SCHEDULE_TICK: Duration = Duration::from_secs(60);
+
+/// Как часто расписание обходит документацию проекта без слежения ради метки «при изменении».
+const UNWATCHED_STAMP_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Когда расписание последний раз обходило документацию проекта.
+pub(super) type StampChecks = Arc<Mutex<HashMap<PathBuf, Instant>>>;
+
+/// Пора ли обходить документацию проекта; если да, время обхода запоминается. Со слежением обход
+/// идёт на каждой проверке, без него — не чаще [`UNWATCHED_STAMP_INTERVAL`].
+pub(super) fn take_stamp_turn(
+    checks: &StampChecks,
+    project: &Path,
+    watching: bool,
+    now: Instant,
+) -> bool {
+    let mut checks = checks.lock().unwrap_or_else(|e| e.into_inner());
+    if !watching
+        && checks
+            .get(project)
+            .is_some_and(|last| now.duration_since(*last) < UNWATCHED_STAMP_INTERVAL)
+    {
+        return false;
+    }
+    checks.insert(project.to_path_buf(), now);
+    true
+}
 
 /// Итог расчёта вида до записи в хранилище.
 struct Outcome {
@@ -926,6 +954,11 @@ impl WorkerHandler {
             if !self.schedule_docs_root_present(&project, docs_root.as_deref()) {
                 continue;
             }
+            let watching = self
+                .worker
+                .status(&project)
+                .is_ok_and(|status| status.watching);
+            let checks = Arc::clone(&self.stamp_checks);
             let due = tokio::task::spawn_blocking(move || {
                 let store = match AuditStore::open(&root) {
                     Ok(store) => store,
@@ -958,6 +991,9 @@ impl WorkerHandler {
                         }
                         ScheduleMode::OnChange => {
                             let stamp = stamp.get_or_init(|| {
+                                if !take_stamp_turn(&checks, &root, watching, Instant::now()) {
+                                    return None;
+                                }
                                 docs_root.as_deref().and_then(|docs| {
                                     match docs_stamp(&root, Path::new(docs)) {
                                         Ok(stamp) => Some(stamp),

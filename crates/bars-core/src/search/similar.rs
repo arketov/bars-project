@@ -3,7 +3,7 @@
 use rusqlite::OptionalExtension;
 
 use super::hybrid::{
-    Catalog, DELTA_ID_OFFSET, IndexView, Scope, SearchError, SearchHit, top_by_score,
+    Catalog, DELTA_ID_OFFSET, IndexView, Scope, SearchError, SearchHit, map_view, top_by_score,
 };
 use super::params::{ScoreKind, SearchRequest, SearchSettings};
 use crate::storage::Index;
@@ -220,6 +220,7 @@ pub fn similar_in_view(
             request.id
         ))
     })?;
+    map_view(view);
     let (source_index, local) = view.source(number);
     let embed_hash: Option<String> = source_index
         .conn()

@@ -214,11 +214,7 @@ pub fn f_signal(
         .filter(|id| !known.contains_key(id))
         .collect();
     for part in missing.chunks(500) {
-        let placeholders = vec!["?"; part.len()].join(", ");
-        let sql = format!(
-            "SELECT rowid, {BM25} FROM chunks_fts \
-             WHERE chunks_fts MATCH ? AND rowid IN ({placeholders})"
-        );
+        let sql = outsiders_sql(part.len());
         let mut params = vec![Value::from(expression.to_string())];
         params.extend(part.iter().map(|id| Value::Integer(*id)));
         let mut statement = conn.prepare(&sql)?;
@@ -242,6 +238,16 @@ pub fn f_signal(
             (*id, score)
         })
         .collect())
+}
+
+/// `bm25` чанков вне списка FTS. Плюс перед `rowid` не даёт отдать условие в FTS5: иначе
+/// SQLite запускает `MATCH` заново на каждый номер и каждый раз пересчитывает IDF.
+fn outsiders_sql(count: usize) -> String {
+    let placeholders = vec!["?"; count].join(", ");
+    format!(
+        "SELECT rowid, {BM25} FROM chunks_fts \
+         WHERE chunks_fts MATCH ? AND +rowid IN ({placeholders})"
+    )
 }
 
 /// Чанки из `ids`, которые совпали с выражением FTS5.

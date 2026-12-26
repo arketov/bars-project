@@ -160,3 +160,82 @@ it("native hiding throttles notifications even when document.hidden stays false"
   expect(invoke.mock.calls.some(([method]) => method === "tree")).toBe(false);
   expect(app.windowVisible).toBe(false);
 });
+
+const calls = (name: string) => invoke.mock.calls.filter(([method]) => method === name).length;
+const project = { name: "p", path: "p", docs_root: "docs", state: "ready" as const, modules: [] };
+const operation = (state: string, sequence: number, finished_at: string | null, docs_done: number) => ({
+  id: 1, sequence, kind: "check", source: "explicit", project: "p", generation: 1, model: null, variant: null, reranker: false,
+  state, started_at: "2026-12-26T10:00:00Z", finished_at, docs_done, docs_total: 2, percent: null, report: null, error: null, target_available: true,
+});
+
+it("the project list is read every 15th tick and at once after a finished operation or a queue change", async () => {
+  let queue: unknown[] = [], completed: unknown[] = [];
+  invoke.mockImplementation(async (method) => {
+    if (method === "activity") return { running: null, queue, problems: [] };
+    if (method === "operation_events") return { epoch: "test", cursor: completed.length, gap: false, active: [], completed };
+    if (method === "projects") return { projects: [] };
+    return {};
+  });
+  for (let i = 0; i < 14; i++) await app.refresh(false);
+  expect(calls("projects")).toBe(0);
+  await app.refresh(false);
+  expect(calls("projects")).toBe(1);
+  completed = [operation("success", 1, "2026-12-26T10:00:01Z", 2)];
+  await app.refresh(false);
+  expect(calls("projects")).toBe(2);
+  completed = [];
+  await app.refresh(false);
+  expect(calls("projects")).toBe(2);
+  queue = [{ project: "p", name: "p", kind: "check", priority: "explicit", files: 1 }];
+  await app.refresh(false);
+  expect(calls("projects")).toBe(3);
+});
+
+it("the topics counter is still read every 5th tick", async () => {
+  app.current = "p"; app.projects = [project];
+  const load = vi.spyOn(app.topics, "load").mockResolvedValue();
+  for (let i = 0; i < 10; i++) await app.refresh(false);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(calls("projects")).toBe(0);
+});
+
+it("equal answers keep the shown activity, projects and notifications", async () => {
+  let done = 0;
+  invoke.mockImplementation(async (method) => {
+    if (method === "activity") return { running: null, queue: [], problems: [] };
+    if (method === "operation_events") return { epoch: "test", cursor: 0, gap: false, active: [operation("running", 0, null, done)], completed: [] };
+    if (method === "projects") return { projects: [{ ...project }] };
+    return {};
+  });
+  app.current = "p";
+  await app.loadProjects();
+  await app.refresh(false);
+  const { activity, projects, notifications } = app;
+  await app.refresh(false);
+  await app.loadProjects();
+  expect(app.activity).toBe(activity);
+  expect(app.projects).toBe(projects);
+  expect(app.notifications).toBe(notifications);
+  done = 1;
+  await app.refresh(false);
+  expect(app.notifications).not.toBe(notifications);
+});
+
+it("an opened worktree reads its state once on opening, not on every tick", async () => {
+  const worktree = { name: "w", path: "w", branch: null, locked: null, delta: { state: "ready" as const, documents: 0, pending: 0 } };
+  invoke.mockImplementation(async (method) => {
+    if (method === "activity") return { running: null, queue: [], problems: [] };
+    if (method === "operation_events") return { epoch: "test", cursor: 0, gap: false, active: [], completed: [] };
+    if (method === "tree") return { docs_root: "docs", documents: [] };
+    if (method === "status") return { worktrees: [{ ...worktree }] };
+    return {};
+  });
+  app.current = "p"; app.projects = [project]; app.worktrees = [worktree];
+  const shown = app.worktrees;
+  await app.openWorktree("w");
+  expect(calls("status")).toBe(1);
+  expect(calls("tree")).toBe(1);
+  expect(app.worktrees).toBe(shown);
+  await app.refresh(false); await app.refresh(false);
+  expect(calls("status")).toBe(1);
+});

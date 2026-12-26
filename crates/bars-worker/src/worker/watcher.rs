@@ -78,7 +78,10 @@ impl ProjectWatcher {
                                 event
                                     .paths
                                     .iter()
-                                    .filter(|path| event_relevant(&filter_dir, path, &event.kind))
+                                    .filter(|path| {
+                                        event_relevant(&filter_dir, path, &event.kind)
+                                            && !is_folder_echo(path, &event.kind)
+                                    })
                                     .cloned()
                                     .collect::<Vec<_>>()
                             })
@@ -138,6 +141,17 @@ pub fn is_relevant(docs_dir: &Path, path: &Path) -> bool {
         // Сама папка с точки: `.bars` меняется от записи SQLite и зациклила бы проверку.
         None => !last.as_os_str().to_string_lossy().starts_with('.'),
     }
+}
+
+/// Windows вместе с созданием, переименованием и удалением файла сообщает об изменении его папки.
+/// Индексу это не новость, а папка в `Files` запускает сверку без паузы Т-41. Диск читается здесь,
+/// а не в [`event_relevant`], и только для событий изменения, прошедших фильтр.
+fn is_folder_echo(path: &Path, kind: &EventKind) -> bool {
+    use notify::event::ModifyKind;
+    matches!(
+        kind,
+        EventKind::Modify(ModifyKind::Any | ModifyKind::Data(_) | ModifyKind::Metadata(_))
+    ) && path.is_dir()
 }
 
 /// Исчезнувшую папку нельзя отличить по расширению или is_dir; тип события — без IO.
@@ -353,6 +367,81 @@ mod tests {
             lost || seen.len() == FILES,
             "увидели {} из {FILES} файлов и не получили сообщения о потере событий",
             seen.len()
+        );
+    }
+
+    #[test]
+    fn only_a_modification_of_an_existing_folder_is_an_echo() {
+        use notify::event::{CreateKind, ModifyKind, RenameMode};
+        let temp = TempDir::new().unwrap();
+        let file = temp.path().join("a.md");
+        fs::write(&file, "# А").unwrap();
+        let changed = EventKind::Modify(ModifyKind::Any);
+        assert!(is_folder_echo(temp.path(), &changed));
+        assert!(!is_folder_echo(&file, &changed));
+        assert!(!is_folder_echo(&temp.path().join("gone"), &changed));
+        for kind in [
+            EventKind::Create(CreateKind::Folder),
+            EventKind::Create(CreateKind::Any),
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+            EventKind::Any,
+        ] {
+            assert!(!is_folder_echo(temp.path(), &kind), "{kind:?}");
+        }
+    }
+
+    /// Все пути из пачек `Files` до секунды тишины.
+    fn drain(rx: &mpsc::Receiver<WatchEvent>) -> Vec<PathBuf> {
+        let mut seen = Vec::new();
+        let mut wait = Duration::from_secs(10);
+        while let Ok(event) = rx.recv_timeout(wait) {
+            if let WatchEvent::Files(paths) = event {
+                seen.extend(paths);
+                wait = Duration::from_secs(1);
+            }
+        }
+        seen
+    }
+
+    fn channel_watcher(project: &Path) -> (ProjectWatcher, mpsc::Receiver<WatchEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let sink: Sink = Arc::new(move |event| {
+            let _ = tx.send(event);
+        });
+        let watcher =
+            ProjectWatcher::start(project, "docs", Duration::from_millis(100), sink).unwrap();
+        (watcher, rx)
+    }
+
+    #[test]
+    fn folder_moved_into_the_documentation_is_signalled() {
+        let project = TempDir::new().unwrap();
+        fs::create_dir_all(project.path().join("docs")).unwrap();
+        let outside = project.path().join("moved");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("a.md"), "# А").unwrap();
+        let (_watcher, rx) = channel_watcher(project.path());
+
+        fs::rename(&outside, project.path().join("docs").join("moved")).unwrap();
+        assert!(collect(&rx, Path::new("moved")));
+    }
+
+    #[test]
+    fn atomic_save_signals_the_file_and_not_its_folder() {
+        let project = TempDir::new().unwrap();
+        let module = project.path().join("docs").join("module");
+        fs::create_dir_all(&module).unwrap();
+        fs::write(module.join("a.md"), "# Было").unwrap();
+        let (_watcher, rx) = channel_watcher(project.path());
+
+        let temp = module.join("a.md.tmp");
+        fs::write(&temp, "# Стало").unwrap();
+        fs::rename(&temp, module.join("a.md")).unwrap();
+        let seen = drain(&rx);
+        assert!(seen.iter().any(|path| path.ends_with("a.md")), "{seen:?}");
+        assert!(
+            !seen.iter().any(|path| path.ends_with("module")),
+            "{seen:?}"
         );
     }
 

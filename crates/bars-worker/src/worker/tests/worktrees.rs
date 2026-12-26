@@ -75,6 +75,15 @@ async fn known_projects_hide_a_shadow_that_still_has_its_runtime() {
         .collect();
     assert_eq!(known, full);
     assert_eq!(known.len(), 1);
+
+    // Обе выборки решают по списку в памяти: пропавшую запись git видят после обнаружения.
+    fs::remove_dir_all(main.join(".git").join("worktrees").join("feat-x")).unwrap();
+    assert_eq!(worker.projects().len(), 1);
+    // Явная регистрация читает git и обновляет устаревший список владельца.
+    worker.register(&work).unwrap();
+    assert_eq!(worker.projects().len(), 2);
+    assert_eq!(worker.known_projects().len(), 2);
+    idle(&worker).await;
     worker.shutdown().await;
 }
 

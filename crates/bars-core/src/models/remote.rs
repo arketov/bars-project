@@ -5,7 +5,9 @@
 //! Ключ читается из [`KeyRef`] при каждом запросе и вычищается из сообщений об
 //! ошибках.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -19,6 +21,11 @@ const RETRIES: u32 = 3;
 const RETRY_PAUSE: Duration = Duration::from_secs(1);
 const EMBED_TIMEOUT: Duration = Duration::from_secs(120);
 const RERANK_TIMEOUT: Duration = Duration::from_secs(60);
+/// Бюджет вектора запроса у удалённой модели: вместе с повтором короче срока вызова MCP.
+const REMOTE_QUERY_TIMEOUT: Duration = Duration::from_secs(20);
+const REMOTE_QUERY_RETRIES: u32 = 1;
+/// Как часто пауза перед повтором проверяет, что поиск не отменён.
+const CANCEL_RECHECK: Duration = Duration::from_millis(50);
 /// Сколько знаков ответа провайдера попадает в сообщение об ошибке.
 const SNIPPET_CHARS: usize = 300;
 
@@ -41,12 +48,33 @@ enum Failure {
     Fatal(String),
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .http_status_as_error(false)
-        .build()
-        .into()
+/// Один клиент на процесс: embed и rerank одного поиска идут по одному соединению.
+/// Срок задаёт каждый запрос.
+fn agent() -> ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .build()
+                .into()
+        })
+        .clone()
+}
+
+/// Пауза перед повтором; `false` — поиск этого потока отменён.
+fn pause_unless_cancelled(pause: Duration) -> bool {
+    let until = Instant::now() + pause;
+    loop {
+        if crate::search::is_cancelled() {
+            return false;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(CANCEL_RECHECK));
+    }
 }
 
 /// `<base>/v1/<path>`; если адрес уже заканчивается на `/v1`, вторая `v1` не дописывается.
@@ -68,8 +96,19 @@ struct Reply {
     body: String,
 }
 
-fn send(agent: &ureq::Agent, url: &str, key: Option<&str>, body: &Value) -> Result<Reply, Failure> {
-    let mut request = agent.post(url).header("Accept", "application/json");
+fn send(
+    agent: &ureq::Agent,
+    url: &str,
+    key: Option<&str>,
+    body: &Value,
+    timeout: Duration,
+) -> Result<Reply, Failure> {
+    let mut request = agent
+        .post(url)
+        .config()
+        .timeout_global(Some(timeout))
+        .build()
+        .header("Accept", "application/json");
     if let Some(key) = key {
         request = request.header("Authorization", format!("Bearer {key}"));
     }
@@ -115,22 +154,30 @@ fn redact(text: &str, key: Option<&str>) -> String {
     }
 }
 
+/// Сколько ждать ответа и сколько раз повторять запрос.
+#[derive(Clone, Copy)]
+struct Budget {
+    timeout: Duration,
+    retries: u32,
+    /// Пауза перед первым повтором; перед каждым следующим она удваивается.
+    pause: Duration,
+}
+
 /// POST с повторами при сетевой ошибке и 5xx. Возвращает тело успешного ответа.
 fn post_with_retries(
     agent: &ureq::Agent,
     url: &str,
     key: &KeyRef,
     body: &Value,
-    retries: u32,
-    pause: Duration,
+    budget: Budget,
 ) -> Result<String, EmbedError> {
     let key = key
         .resolve()
         .map_err(|error| EmbedError::Load(error.to_string()))?;
-    let mut wait = pause;
+    let mut wait = budget.pause;
     let mut attempt = 0;
     loop {
-        let failure = match send(agent, url, key.as_deref(), body) {
+        let failure = match send(agent, url, key.as_deref(), body, budget.timeout) {
             Ok(reply) => match status_failure(&reply, key.as_deref()) {
                 None => return Ok(reply.body),
                 Some(failure) => failure,
@@ -139,12 +186,14 @@ fn post_with_retries(
         };
         match failure {
             Failure::Fatal(message) => return Err(EmbedError::Rejected(message)),
-            Failure::Transient(message) if attempt >= retries => {
+            Failure::Transient(message) if attempt >= budget.retries => {
                 return Err(EmbedError::Embed(message));
             }
             Failure::Transient(_) => {
                 attempt += 1;
-                std::thread::sleep(wait);
+                if !pause_unless_cancelled(wait) {
+                    return Err(EmbedError::Embed("поиск отменён".into()));
+                }
                 wait *= 2;
             }
         }
@@ -152,6 +201,7 @@ fn post_with_retries(
 }
 
 /// Embed через OpenAI `/v1/embeddings` либо Ollama `/api/embed`.
+#[derive(Clone)]
 pub struct HttpEmbedder {
     agent: ureq::Agent,
     url: String,
@@ -175,7 +225,7 @@ pub fn remote_fingerprint(source: &str, model: &str) -> ModelFingerprint {
 impl HttpEmbedder {
     pub fn new(target: RemoteTarget, batch_size: usize) -> Self {
         Self {
-            agent: agent(EMBED_TIMEOUT),
+            agent: agent(),
             url: if target.source == "tei" {
                 plain_url(&target.base_url, "embed")
             } else if target.source == "ollama" {
@@ -196,7 +246,12 @@ impl HttpEmbedder {
         self
     }
 
-    fn request(&self, batch: &[&str], retries: u32) -> Result<Vec<Vec<f32>>, EmbedError> {
+    fn request(
+        &self,
+        batch: &[&str],
+        timeout: Duration,
+        retries: u32,
+    ) -> Result<Vec<Vec<f32>>, EmbedError> {
         let mut body = json!({ "model": self.target.model, "input": batch });
         if self.target.source == "ollama" {
             body["truncate"] = json!(false);
@@ -208,8 +263,11 @@ impl HttpEmbedder {
             &self.url,
             &self.target.key,
             &body,
-            retries,
-            self.pause,
+            Budget {
+                timeout,
+                retries,
+                pause: self.pause,
+            },
         )?;
         let vectors = if self.target.source == "tei" {
             parse_tei_embeddings(&text)
@@ -330,6 +388,12 @@ impl Embedder for HttpEmbedder {
         }
     }
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
+        // Локальный сервер может долго загружать модель: короткий срок только у удалённого.
+        let (timeout, retries) = if self.target.source == "remote" {
+            (REMOTE_QUERY_TIMEOUT, REMOTE_QUERY_RETRIES)
+        } else {
+            (EMBED_TIMEOUT, RETRIES)
+        };
         let instructed;
         let model = self.target.model.to_ascii_lowercase();
         let lm_qwen = self.target.source == "lmstudio"
@@ -349,7 +413,7 @@ impl Embedder for HttpEmbedder {
         } else {
             text
         };
-        let mut vectors = self.request(&[text], RETRIES)?;
+        let mut vectors = self.request(&[text], timeout, retries)?;
         let vector = vectors.remove(0);
         if self.fingerprint.dim == 0 {
             self.fingerprint.dim = vector.len();
@@ -362,12 +426,18 @@ impl Embedder for HttpEmbedder {
         }
         Ok(vector)
     }
+
+    fn fork(&self) -> Option<Box<dyn Embedder + Send>> {
+        (self.target.source == "remote").then(|| Box::new(self.clone()) as Box<dyn Embedder + Send>)
+    }
+
     fn fingerprint(&self) -> &ModelFingerprint {
         &self.fingerprint
     }
 
     fn prepare(&mut self) -> Result<(), EmbedError> {
         if self.fingerprint.dim == 0 {
+            // Первый поиск ждёт эту пробу, поэтому срок у неё тот же, что у запроса.
             self.embed_query("bars")?;
         }
         Ok(())
@@ -376,7 +446,7 @@ impl Embedder for HttpEmbedder {
     fn embed(&mut self, texts: &[&str]) -> Result<Vec<Vec<f32>>, EmbedError> {
         let mut result = Vec::with_capacity(texts.len());
         for batch in texts.chunks(self.batch_size) {
-            result.extend(self.request(batch, 0)?);
+            result.extend(self.request(batch, EMBED_TIMEOUT, 0)?);
         }
         if let Some(first) = result.first() {
             if self.fingerprint.dim == 0 {
@@ -394,11 +464,14 @@ impl Embedder for HttpEmbedder {
 }
 
 /// Rerank через `POST <base_url>/rerank`, а если там 404 — через `<base_url>/v1/rerank`.
+#[derive(Clone)]
 pub struct HttpReranker {
     agent: ureq::Agent,
     target: RemoteTarget,
-    /// Адреса по порядку проб; найденный рабочий ставится первым.
+    /// Адреса по порядку проб.
     urls: Vec<String>,
+    /// Номер рабочего адреса: он пробуется первым; общий у всех копий.
+    working: Arc<AtomicUsize>,
 }
 
 impl HttpReranker {
@@ -409,33 +482,38 @@ impl HttpReranker {
             urls.push(versioned);
         }
         Self {
-            agent: agent(RERANK_TIMEOUT),
+            agent: agent(),
             target,
             urls,
+            working: Arc::default(),
         }
     }
 
-    fn post(&mut self, body: &Value) -> Result<String, String> {
+    fn post(&self, body: &Value) -> Result<String, String> {
         let key = self
             .target
             .key
             .resolve()
             .map_err(|error| error.to_string())?;
         let mut last_missing = String::new();
-        for position in 0..self.urls.len() {
-            let url = self.urls[position].clone();
-            let reply =
-                send(&self.agent, &url, key.as_deref(), body).map_err(|failure| match failure {
+        let working = self.working.load(Ordering::Relaxed);
+        let mut order: Vec<usize> = (0..self.urls.len()).collect();
+        order.sort_by_key(|&position| position != working);
+        for (attempt, &position) in order.iter().enumerate() {
+            let url = &self.urls[position];
+            let reply = send(&self.agent, url, key.as_deref(), body, RERANK_TIMEOUT).map_err(
+                |failure| match failure {
                     Failure::Transient(message) | Failure::Fatal(message) => message,
-                })?;
-            if reply.status == 404 && position + 1 < self.urls.len() {
-                last_missing = url;
+                },
+            )?;
+            if reply.status == 404 && attempt + 1 < order.len() {
+                last_missing.clone_from(url);
                 continue;
             }
             return match status_failure(&reply, key.as_deref()) {
                 None => {
                     // Рабочий адрес пробуется первым в следующий раз.
-                    self.urls.swap(0, position);
+                    self.working.store(position, Ordering::Relaxed);
                     Ok(reply.body)
                 }
                 Some(Failure::Transient(message) | Failure::Fatal(message)) => Err(message),
@@ -452,6 +530,10 @@ impl Reranker for HttpReranker {
             ..Default::default()
         }
     }
+    fn fork(&self) -> Option<Box<dyn Reranker + Send>> {
+        (self.target.source == "remote").then(|| Box::new(self.clone()) as Box<dyn Reranker + Send>)
+    }
+
     fn rerank(&mut self, query: &str, documents: &[&str]) -> Result<Vec<f32>, RerankError> {
         if documents.is_empty() {
             return Ok(Vec::new());

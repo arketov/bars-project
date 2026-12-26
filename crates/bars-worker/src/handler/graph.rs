@@ -287,7 +287,10 @@ impl WorkerHandler {
             let mut state = store::status(&db).map_err(graph_error)?;
             if let Some(job) = worker.active_graph_job(&project) {
                 state.active_job = Some(job);
-                if state.job_state != bars_core::graph::JobState::Running {
+                // Ждущее очереди задание не выполняется, даже если в базе остался running.
+                if state.job_state != bars_core::graph::JobState::Running
+                    || worker.graph_job_queued(&project)
+                {
                     state.job_state = bars_core::graph::JobState::Queued;
                 }
             }

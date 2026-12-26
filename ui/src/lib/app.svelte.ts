@@ -53,10 +53,17 @@ function readFlag(key: string): boolean {
 }
 const POLL_MS = 1000;
 const HIDDEN_POLL_MS = 10_000;
-/** Список проектов читает индексы, поэтому без перемен обновляется реже, чем ход. */
-const PROJECTS_EVERY = 5;
+/** Список проектов читает настройки и папки всех проектов: без перемен обновляется раз в 15 тиков. */
+const PROJECTS_EVERY = 15;
+/** Счётчик «Новых тем» читается раз в 5 тиков. */
+const TOPICS_EVERY = 5;
 /** Состояния аудитов читаются раз в 15 тиков: вид идёт минуты, расписание — раз в минуту. */
 const AUDITS_EVERY = 15;
+
+/** Ответ совпал с показанным: его не присваивают, чтобы зависящее от него не пересчитывалось. */
+function same(next: unknown, shown: unknown): boolean {
+  return JSON.stringify(next) === JSON.stringify(shown);
+}
 
 /** Подпись входов дерева: по ней опрос понимает, что перестраивать нечего. */
 function treeSignature(documents: { path: string; chunks: number; title: string }[], disk?: string): string {
@@ -133,6 +140,8 @@ class App {
   focusWt = $state<string | null>(null);
   #wtOpened = new Set<string>();
   #wtSignature = "";
+  /** Сколько раз применён список worktree: по нему запоздавший ответ `status` узнаёт, что список уже пришёл. */
+  #wtApplied = 0;
   filter = $state("");
 
   query = $state("");
@@ -288,7 +297,11 @@ class App {
     }).finally(() => { this.#modelsPending = null; });
     return this.#modelsPending;
   }
-  private publishNotifications(): void { this.notifications = this.#notifications.items.map(n => ({ ...n })); this.notificationHistoryWarning = this.#notifications.historyWarning; }
+  private publishNotifications(): void {
+    const items = this.#notifications.items.map(n => ({ ...n }));
+    if (!same(items, this.notifications)) this.notifications = items;
+    this.notificationHistoryWarning = this.#notifications.historyWarning;
+  }
 
   #timer: ReturnType<typeof setInterval> | null = null;
   #tick = 0;
@@ -430,12 +443,15 @@ class App {
       if (epoch !== this.#epoch) return;
       const changed = JSON.stringify(activity.running?.project) !== JSON.stringify(this.activity?.running?.project)
         || activity.queue.length !== (this.activity?.queue.length ?? 0);
-      this.activity = activity;
+      if (!same(activity, this.activity)) this.activity = activity;
       let modelsChanged = false;
+      let operationFinished = false;
       try {
         const events = await call<OperationEventsOutput>("operation_events", { epoch: this.#notifications.epoch, after: this.#notifications.cursor });
         if (epoch !== this.#epoch) return;
         this.#notifications.events(events);
+        // Воркер отдаёт только завершения после курсора: каждое из них новое.
+        operationFinished = events.completed.length > 0;
         modelsChanged = [...events.active, ...events.completed].some(op => op.kind === "download" || op.kind === "prepare");
         if (!hidden && (this.view === "indexing" || this.indexingOpen) && (this.indexingHistoryError || events.epoch !== this.indexingHistory?.epoch
           || events.completed.some(op => op.project === this.current))) void this.loadIndexingHistory();
@@ -452,9 +468,8 @@ class App {
       this.workerDown = null;
       this.#notifications.resolve("worker");
       if (hidden) return;
-      if (force || changed || this.#tick % PROJECTS_EVERY === 0) await this.loadProjects();
+      if (force || changed || operationFinished || this.#tick % PROJECTS_EVERY === 0) await this.loadProjects();
       if (force && this.current) await this.#updates.request(this.current, this.documentWindow, true);
-      await this.loadWorktrees();
       this.syncTopics(force);
     } catch (error) {
       if (epoch !== this.#epoch) return;
@@ -482,7 +497,7 @@ class App {
     const epoch = this.#epoch;
     const { projects } = await call<ProjectsOutput>("projects");
     if (epoch !== this.#epoch) return;
-    this.projects = projects;
+    if (!same(projects, this.projects)) this.projects = projects;
     this.projectsLoaded = true;
     if (!projects.some((project) => project.path === this.current)) {
       // Автовыбор — первый проект верхнего уровня: найденный подпроект открывается только человеком (первое обращение).
@@ -495,7 +510,7 @@ class App {
   private syncTopics(force: boolean): void {
     this.topics.bind(this.current);
     if (!this.current || this.project?.state === "unavailable") return;
-    if (force || this.#tick % PROJECTS_EVERY === 0) void this.topics.load(true);
+    if (force || this.#tick % TOPICS_EVERY === 0) void this.topics.load(true);
     // Аудиты обновляются реже: расписание срабатывает раз в минуту, новые находки — повод для уведомления (A-04).
     this.audits.bind(this.current);
     if (force || this.#tick % AUDITS_EVERY === 0) void this.audits.load(true);
@@ -629,24 +644,33 @@ class App {
 
   /** Список worktree пришёл: выбор в исчезнувшем worktree снимается, а деревья раскрытых перечитываются при смене дельты. */
   private applyWorktrees(list: WorktreeStatus[]): void {
-    this.worktrees = list;
+    this.#wtApplied++;
+    if (!same(list, this.worktrees)) this.worktrees = list;
     const names = new Set(list.map((item) => item.name));
     if (this.selectionView !== null && !names.has(this.selectionView)) this.clearSelection();
     if (this.focusWt !== null && !names.has(this.focusWt)) this.focusWt = null;
     for (const name of [...this.#wtOpened]) if (!names.has(name)) this.closeWorktree(name);
-    const signature = list.filter((item) => this.#wtOpened.has(item.name)).map((item) => `${item.name}:${item.delta.state}:${item.delta.documents}:${item.delta.done ?? ""}:${item.delta.pending}`).join("|");
+    const signature = this.#worktreeSignature(list);
     if (signature !== this.#wtSignature) {
       this.#wtSignature = signature;
       for (const name of this.#wtOpened) void this.loadWorktreeTree(name);
     }
   }
 
+  /** Подпись дельт раскрытых worktree: после её смены их деревья перечитываются. */
+  #worktreeSignature(list: WorktreeStatus[]): string {
+    return list.filter((item) => this.#wtOpened.has(item.name)).map((item) => `${item.name}:${item.delta.state}:${item.delta.documents}:${item.delta.done ?? ""}:${item.delta.pending}`).join("|");
+  }
+
   /** Раскрытие папки worktree — первое обращение: дельта строится, пока идёт построение дерево доступно по диску. */
   async openWorktree(name: string): Promise<void> {
     this.#wtOpened.add(name);
     this.focusWt = name;
+    // Дерево читается при нынешнем состоянии дельты: перечитывать его нужно только после смены.
+    this.#wtSignature = this.#worktreeSignature(this.worktrees);
     await this.loadWorktreeTree(name);
     if (this.#watchTimer) this.#watch();
+    await this.loadWorktrees();
   }
 
   closeWorktree(name: string): void {
@@ -681,13 +705,15 @@ class App {
     }
   }
 
-  /** Состояние worktree обновляется раз в тик, пока раскрыт хотя бы один: ход построения и число отличающихся документов. */
+  /** Состояние worktree читается при раскрытии; дальше ход построения и число отличающихся документов приносит часть `status` снимка окна. */
   private async loadWorktrees(): Promise<void> {
     const project = this.current;
     if (!project || this.#wtOpened.size === 0) return;
+    const applied = this.#wtApplied;
     try {
       const status = await call<StatusOutput>("status", { cwd: project, project });
-      if (this.current === project) this.applyWorktrees(status.worktrees ?? []);
+      // Пока шёл запрос, список мог прийти снимком окна: запоздавший ответ его не перекрывает.
+      if (this.current === project && applied === this.#wtApplied) this.applyWorktrees(status.worktrees ?? []);
     } catch { /* остаётся прежний список */ }
   }
 

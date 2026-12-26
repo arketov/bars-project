@@ -92,6 +92,10 @@ pub struct WorkerHandler {
     /// запись одна на смену состояния (ISS-106).
     schedule_blocked:
         std::sync::Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
+    /// Когда расписание аудитов последний раз обходило документацию проекта ради метки.
+    stamp_checks: audits::StampChecks,
+    /// Модули проектов: окно спрашивает `projects` часто, индекс читается только после изменения.
+    modules_cache: ModulesCache,
     /// Близость документов последнего среза физического графа: проект, снимок графа, результат.
     physical_similarity: PhysicalSimilarityCache,
     document_representations: query_slice::RepresentationCache,
@@ -110,6 +114,41 @@ type PhysicalSimilarityCache = std::sync::Arc<
     >,
 >;
 
+/// Модули по проектам вместе с тем, при чём они посчитаны.
+type ModulesCache = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, (ModulesStamp, Vec<ModuleInfo>)>>,
+>;
+
+/// Длина и время изменения файла; `None` — файла нет.
+type FileStamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+/// По чему кэш модулей узнаёт, что его пора пересчитать: корень документации, `index.sqlite` и
+/// `index.sqlite-wal` (запись в режиме WAL меняет только его, перенос в базу — оба).
+#[derive(Clone, PartialEq, Eq)]
+struct ModulesStamp {
+    docs_root: String,
+    index: FileStamp,
+    wal: FileStamp,
+}
+
+fn file_stamp(path: &Path) -> FileStamp {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().ok()))
+}
+
+/// `None` — у проекта нет файла индекса.
+fn modules_stamp(project: &Path, docs_root: &str) -> Option<ModulesStamp> {
+    let path = index_path(project);
+    let index = Some(file_stamp(&path)?);
+    let mut wal = path.into_os_string();
+    wal.push("-wal");
+    Some(ModulesStamp {
+        docs_root: docs_root.to_string(),
+        index,
+        wal: file_stamp(Path::new(&wal)),
+    })
+}
+
 impl WorkerHandler {
     pub fn new(worker: Worker) -> Self {
         let graph_cache = worker.graph_cache();
@@ -125,6 +164,8 @@ impl WorkerHandler {
             text_searches: Default::default(),
             audits: Default::default(),
             schedule_blocked: Default::default(),
+            stamp_checks: Default::default(),
+            modules_cache: Default::default(),
             physical_similarity: Default::default(),
             document_representations: Default::default(),
             graph_cache,
@@ -1033,6 +1074,11 @@ impl WorkerHandler {
                 error
             })?;
         let all = self.worker.projects();
+        // Кэш модулей не копит проекты, ушедшие из реестра.
+        self.modules_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|path, _| all.iter().any(|snapshot| snapshot.path == *path));
         if let Some(path) = selected {
             let snapshot = all
                 .iter()
@@ -1151,10 +1197,22 @@ impl WorkerHandler {
         }
     }
 
-    /// Модули проекта и число документов в индексе. Проект без индекса — без модулей.
+    /// Модули проекта и число документов в индексе. Проект без индекса — без модулей. Пока файлы
+    /// индекса не менялись, ответ берётся из кэша без замков проекта; ошибки не кэшируются.
     async fn modules(&self, project: &Path, docs_root: &str) -> Result<Vec<ModuleInfo>, RpcError> {
-        if !index_path(project).exists() {
+        // Отметка берётся до открытия базы: запись во время чтения сделает кэш устаревшим.
+        let Some(stamp) = modules_stamp(project, docs_root) else {
             return Ok(Vec::new());
+        };
+        let hit = self
+            .modules_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .filter(|(cached, _)| *cached == stamp)
+            .map(|(_, modules)| modules.clone());
+        if let Some(modules) = hit {
+            return Ok(modules);
         }
         let gate = self
             .worker
@@ -1162,6 +1220,7 @@ impl WorkerHandler {
             .map_err(worker_error)?
             .read_owned()
             .await;
+        let key = project.to_path_buf();
         let project = project.to_path_buf();
         let docs_root = docs_root.replace('\\', "/");
         let docs_root = docs_root.trim_end_matches('/');
@@ -1170,7 +1229,7 @@ impl WorkerHandler {
         } else {
             format!("{docs_root}/")
         };
-        tokio::task::spawn_blocking(move || {
+        let modules = tokio::task::spawn_blocking(move || -> Result<Vec<ModuleInfo>, RpcError> {
             let _gate = gate;
             let index = Index::open_read_only(&index_path(&project)).map_err(internal)?;
             let mut statement = index
@@ -1194,7 +1253,12 @@ impl WorkerHandler {
             rows.collect::<Result<Vec<_>, _>>().map_err(internal)
         })
         .await
-        .map_err(internal)?
+        .map_err(internal)??;
+        self.modules_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, (stamp, modules.clone()));
+        Ok(modules)
     }
 
     fn status(&self, params: StatusParams) -> Result<StatusOutput, RpcError> {

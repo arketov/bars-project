@@ -4,10 +4,10 @@
 //! Отпечаток модели известен по настройкам и без загрузки: проверка Т-25 не загружает модель.
 //! Сама модель грузится при первом эмбеддинге и остаётся в памяти, пока настройки не сменят её.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod resident;
@@ -322,15 +322,56 @@ impl ModelProvider for ConfiguredProvider {
     }
 }
 
-/// Смотрит на загруженную модель, не дожидаясь замка: занятый мьютекс значит, что модель сейчас
-/// грузится или считает, и «загруженной» для вызывающего она не видна.
-fn peek<M, R>(slot: &Mutex<Resident<M>>, f: impl FnOnce(&M) -> R) -> Option<R> {
-    match slot.try_lock() {
-        Ok(guard) => guard.model.as_ref().map(f),
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-            poisoned.into_inner().model.as_ref().map(f)
+/// Сколько запросов поиска идёт к одной удалённой модели одновременно: больше — риск ответа 429.
+const REMOTE_QUERIES: usize = 4;
+/// Как часто ожидание очереди к удалённой модели проверяет отмену поиска.
+const PERMIT_RECHECK: Duration = Duration::from_millis(50);
+/// Сколько последних векторов запроса помнит слот удалённой модели (около 1 МБ при 4096 числах).
+const RECENT_QUERIES: usize = 64;
+
+/// Места для одновременных запросов поиска к удалённой модели.
+struct Permits {
+    free: Mutex<usize>,
+    released: Condvar,
+}
+
+impl Default for Permits {
+    fn default() -> Self {
+        Self {
+            free: Mutex::new(REMOTE_QUERIES),
+            released: Condvar::new(),
         }
-        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+struct Permit<'a>(&'a Permits);
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.free) += 1;
+        self.0.released.notify_one();
+    }
+}
+
+impl Permits {
+    /// Ждёт свободное место; `None` — поиск этого потока отменён.
+    fn acquire(&self) -> Option<Permit<'_>> {
+        let mut free = lock(&self.free);
+        loop {
+            if bars_core::search::is_cancelled() {
+                // Сигнал об освобождении мог достаться этому потоку: передать его дальше.
+                self.released.notify_one();
+                return None;
+            }
+            if *free > 0 {
+                *free -= 1;
+                return Some(Permit(self));
+            }
+            free = match self.released.wait_timeout(free, PERMIT_RECHECK) {
+                Ok((guard, _)) => guard,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
     }
 }
 
@@ -506,6 +547,15 @@ pub struct ModelSlot {
     /// он не честный, и без этого пачки индексации идут подряд, а запрос не доходит до модели.
     waiting_queries: AtomicUsize,
     runtime: Mutex<SlotRuntime>,
+    /// Отпечаток из модели: у внешней размерность известна только после ответа провайдера.
+    /// Хранится отдельно, чтобы его чтение не зависело от занятости модели.
+    learned: Mutex<Option<ModelFingerprint>>,
+    /// Запросы поиска к удалённой модели идут одновременно, мимо мьютекса модели.
+    queries: Permits,
+    /// Пачки индексации к удалённой модели идут по одной.
+    indexing: Mutex<()>,
+    /// Последние векторы запросов удалённой модели; `None` — слот их не помнит.
+    recent: Option<Mutex<VecDeque<(String, Vec<f32>)>>>,
 }
 
 impl Drop for ModelSlot {
@@ -527,8 +577,36 @@ impl ModelSlot {
 
     /// Лучший известный отпечаток: у загруженной внешней модели размерность уже из ответа.
     fn known_fingerprint(&self) -> ModelFingerprint {
-        peek(&self.model, |model| model.fingerprint().clone())
+        lock(&self.learned)
+            .clone()
             .unwrap_or_else(|| self.fingerprint.clone())
+    }
+
+    fn learn(&self, fingerprint: &ModelFingerprint) {
+        let mut learned = lock(&self.learned);
+        if learned.as_ref() != Some(fingerprint) {
+            *learned = Some(fingerprint.clone());
+        }
+    }
+
+    /// Вектор такого же недавнего запроса: удалённая модель второй раз не спрашивается.
+    fn recent_query(&self, text: &str) -> Option<Vec<f32>> {
+        let mut recent = lock(self.recent.as_ref()?);
+        let position = recent.iter().position(|(query, _)| query == text)?;
+        let entry = recent.remove(position)?;
+        let vector = entry.1.clone();
+        recent.push_back(entry);
+        Some(vector)
+    }
+
+    fn remember_query(&self, text: &str, vector: &[f32]) {
+        let Some(recent) = &self.recent else { return };
+        let mut recent = lock(recent);
+        recent.retain(|(query, _)| query != text);
+        if recent.len() >= RECENT_QUERIES {
+            recent.pop_front();
+        }
+        recent.push_back((text.to_string(), vector.to_vec()));
     }
 
     /// Загружена ли модель. Не ждёт: пока модель грузится, ответ «нет»; пока считает — «да».
@@ -536,8 +614,8 @@ impl ModelSlot {
         loaded(&self.model, &self.runtime)
     }
 
-    /// Выполняет `f` с исключительным доступом к модели, загрузив её, если надо. Уступает
-    /// модель запросам поиска: пока они ждут, не берёт мьютекс.
+    /// Выполняет `f` над моделью, загрузив её, если надо. Уступает модель запросам поиска: пока
+    /// они ждут, не берёт мьютекс. Удалённая модель считает без мьютекса, пачки идут по одной.
     fn with<R>(
         &self,
         f: impl FnOnce(&mut (dyn Embedder + Send)) -> Result<R, EmbedError>,
@@ -549,7 +627,7 @@ impl ModelSlot {
     }
 
     /// То же для запроса поиска: встаёт в очередь перед пачками индексации. В `waited` — сколько
-    /// запрос ждал мьютекс модели.
+    /// запрос ждал модель. К удалённой модели одновременно идут до `REMOTE_QUERIES` запросов.
     fn with_priority<R>(
         &self,
         waited: &mut Duration,
@@ -564,30 +642,61 @@ impl ModelSlot {
         if bars_core::search::is_cancelled() {
             return Err(EmbedError::Embed("поиск отменён".into()));
         }
-        self.load_and_run(&mut guard, f)
+        let fork = self.loaded_model(&mut guard)?.fork();
+        if let Some(mut fork) = fork {
+            drop(guard);
+            let queued = Instant::now();
+            let permit = self.queries.acquire();
+            *waited += queued.elapsed();
+            let Some(_permit) = permit else {
+                return Err(EmbedError::Embed("поиск отменён".into()));
+            };
+            return self.use_fork(fork.as_mut(), f);
+        }
+        self.use_resident(&mut guard, f)
     }
 
     fn run<R>(
         &self,
         f: impl FnOnce(&mut (dyn Embedder + Send)) -> Result<R, EmbedError>,
     ) -> Result<R, EmbedError> {
+        let mut guard = self.lock_after_queries();
+        let fork = self.loaded_model(&mut guard)?.fork();
+        if let Some(mut fork) = fork {
+            drop(guard);
+            let _batch = lock(&self.indexing);
+            return self.use_fork(fork.as_mut(), f);
+        }
+        self.use_resident(&mut guard, f)
+    }
+
+    /// Загружает модель, ничего не считая.
+    fn prepare(&self) -> Result<(), EmbedError> {
+        let mut guard = self.lock_after_queries();
+        self.loaded_model(&mut guard)?;
+        guard.last_used = Instant::now();
+        Ok(())
+    }
+
+    /// Мьютекс модели, когда его не ждёт ни один запрос поиска.
+    fn lock_after_queries(&self) -> MutexGuard<'_, Resident<Box<dyn Embedder + Send>>> {
         loop {
-            let mut guard = lock(&self.model);
+            let guard = lock(&self.model);
             // Запрос мог прийти, пока эта пачка уже ждала замок (ISS-16).
             if self.waiting_queries.load(Ordering::SeqCst) == 0 {
-                return self.load_and_run(&mut guard, f);
+                return guard;
             }
             drop(guard);
             std::thread::sleep(QUERY_RECHECK);
         }
     }
 
-    fn load_and_run<R>(
+    /// Модель слота; загружает её, если она не в памяти.
+    fn loaded_model<'a>(
         &self,
-        guard: &mut Resident<Box<dyn Embedder + Send>>,
-        f: impl FnOnce(&mut (dyn Embedder + Send)) -> Result<R, EmbedError>,
-    ) -> Result<R, EmbedError> {
-        if guard.model.is_none() {
+        resident: &'a mut Resident<Box<dyn Embedder + Send>>,
+    ) -> Result<&'a mut Box<dyn Embedder + Send>, EmbedError> {
+        if resident.model.is_none() {
             *lock(&self.runtime) = SlotRuntime {
                 state: "loading",
                 ..SlotRuntime::default()
@@ -598,7 +707,8 @@ impl ModelSlot {
                         state: "ready",
                         execution: model.execution(),
                     };
-                    guard.model = Some(model);
+                    self.learn(model.fingerprint());
+                    resident.model = Some(model);
                 }
                 Err(error) => {
                     lock(&self.runtime).state = "failed";
@@ -606,9 +716,31 @@ impl ModelSlot {
                 }
             }
         }
-        let model = guard.model.as_mut().expect("модель загружена строкой выше");
+        Ok(resident
+            .model
+            .as_mut()
+            .expect("модель загружена строкой выше"))
+    }
+
+    fn use_resident<R>(
+        &self,
+        resident: &mut Resident<Box<dyn Embedder + Send>>,
+        f: impl FnOnce(&mut (dyn Embedder + Send)) -> Result<R, EmbedError>,
+    ) -> Result<R, EmbedError> {
+        let model = self.loaded_model(resident)?;
         let result = f(model.as_mut());
-        guard.last_used = Instant::now();
+        self.learn(model.fingerprint());
+        resident.last_used = Instant::now();
+        result
+    }
+
+    fn use_fork<R>(
+        &self,
+        fork: &mut (dyn Embedder + Send),
+        f: impl FnOnce(&mut (dyn Embedder + Send)) -> Result<R, EmbedError>,
+    ) -> Result<R, EmbedError> {
+        let result = f(fork);
+        self.learn(fork.fingerprint());
         result
     }
 }
@@ -656,7 +788,7 @@ impl Embedder for SharedEmbedder {
     }
 
     fn prepare(&mut self) -> Result<(), EmbedError> {
-        self.slot.with(|_| Ok(()))?;
+        self.slot.prepare()?;
         self.refresh();
         Ok(())
     }
@@ -688,11 +820,17 @@ impl Embedder for SharedEmbedder {
 
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
         let mut waited = Duration::ZERO;
+        if let Some(vector) = self.slot.recent_query(text) {
+            self.query_wait = Some(waited);
+            self.refresh();
+            return Ok(vector);
+        }
         let vector = self
             .slot
             .with_priority(&mut waited, |model| model.embed_query(text));
         self.query_wait = Some(waited);
         let vector = vector?;
+        self.slot.remember_query(text, &vector);
         self.refresh();
         Ok(vector)
     }
@@ -737,6 +875,8 @@ pub struct RerankSlot {
     loader: RerankLoader,
     model: Mutex<Resident<Box<dyn Reranker + Send>>>,
     runtime: Mutex<SlotRuntime>,
+    /// Реранки удалённой моделью идут одновременно, мимо мьютекса модели.
+    queries: Permits,
 }
 
 impl Drop for RerankSlot {
@@ -776,11 +916,18 @@ impl SharedReranker {
 impl SharedReranker {
     /// Загружает модель, если она ещё не загружена.
     fn prepare(&self) -> Result<(), RerankError> {
-        self.with(&mut Duration::default(), |_| Ok(()))
+        let mut guard = lock(&self.slot.model);
+        if bars_core::search::is_cancelled() {
+            return Err(RerankError::Rerank("поиск отменён".into()));
+        }
+        self.loaded_model(&mut guard)?;
+        guard.last_used = Instant::now();
+        Ok(())
     }
 
     // Загрузка и использование непрерывно держат model-lock: reaper не может
-    // забрать модель между prepare и inference.
+    // забрать модель между prepare и inference. Удалённую модель reaper не трогает,
+    // она считает копией без замка, до `REMOTE_QUERIES` реранков сразу.
     fn with<R>(
         &self,
         waited: &mut Duration,
@@ -792,7 +939,28 @@ impl SharedReranker {
         if bars_core::search::is_cancelled() {
             return Err(RerankError::Rerank("поиск отменён".into()));
         }
-        if guard.model.is_none() {
+        let model = self.loaded_model(&mut guard)?;
+        if let Some(mut fork) = model.fork() {
+            drop(guard);
+            let queued = Instant::now();
+            let permit = self.slot.queries.acquire();
+            *waited += queued.elapsed();
+            let Some(_permit) = permit else {
+                return Err(RerankError::Rerank("поиск отменён".into()));
+            };
+            return f(fork.as_mut());
+        }
+        let result = f(model.as_mut());
+        guard.last_used = Instant::now();
+        result
+    }
+
+    /// Модель слота; загружает её, если она не в памяти.
+    fn loaded_model<'a>(
+        &self,
+        resident: &'a mut Resident<Box<dyn Reranker + Send>>,
+    ) -> Result<&'a mut Box<dyn Reranker + Send>, RerankError> {
+        if resident.model.is_none() {
             lock(&self.slot.runtime).state = "loading";
             match (self.slot.loader)() {
                 Ok(model) => {
@@ -800,7 +968,7 @@ impl SharedReranker {
                         state: "ready",
                         execution: model.execution(),
                     };
-                    guard.model = Some(model);
+                    resident.model = Some(model);
                 }
                 Err(error) => {
                     lock(&self.slot.runtime).state = "failed";
@@ -808,13 +976,10 @@ impl SharedReranker {
                 }
             }
         }
-        let result = f(guard
+        Ok(resident
             .model
             .as_mut()
-            .expect("модель загружена строкой выше")
-            .as_mut());
-        guard.last_used = Instant::now();
-        result
+            .expect("модель загружена строкой выше"))
     }
 }
 
@@ -1069,6 +1234,10 @@ impl Models {
             model: Mutex::new(Resident::default()),
             waiting_queries: AtomicUsize::new(0),
             runtime: Mutex::new(SlotRuntime::default()),
+            learned: Mutex::new(None),
+            queries: Permits::default(),
+            indexing: Mutex::new(()),
+            recent: (settings.embed.source == ModelSource::Remote).then(Mutex::default),
         });
         let retired = current.replace(Current {
             fingerprint,
@@ -1201,6 +1370,7 @@ impl Models {
             }),
             runtime: Mutex::new(SlotRuntime::default()),
             model: Mutex::new(Resident::default()),
+            queries: Permits::default(),
         });
         let retired = current.replace(CurrentRerank {
             rerank: settings.rerank.clone(),
@@ -1664,6 +1834,7 @@ mod tests {
                 }),
                 model: Mutex::new(Resident::default()),
                 runtime: Mutex::new(SlotRuntime::default()),
+                queries: Permits::default(),
             }),
             wait: None,
         };
@@ -1906,6 +2077,110 @@ mod tests {
         assert!(asking.join().unwrap());
         assert_eq!(slot.waiting_queries.load(Ordering::SeqCst), 0);
         assert_eq!(provider.counters.embed_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Удалённая модель: считает копиями, каждый вызов отмечается и ждёт разрешения выйти.
+    #[derive(Clone)]
+    struct RemoteFake {
+        fingerprint: ModelFingerprint,
+        running: Arc<AtomicUsize>,
+        calls: Arc<AtomicUsize>,
+        release: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl RemoteFake {
+        fn hold(&self) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.running.fetch_add(1, Ordering::SeqCst);
+            wait_until(|| self.release.load(Ordering::SeqCst));
+            self.running.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Embedder for RemoteFake {
+        fn fingerprint(&self) -> &ModelFingerprint {
+            &self.fingerprint
+        }
+        fn prepare(&mut self) -> Result<(), EmbedError> {
+            self.fingerprint.dim = 2;
+            Ok(())
+        }
+        fn fork(&self) -> Option<Box<dyn Embedder + Send>> {
+            Some(Box::new(self.clone()))
+        }
+        fn embed(&mut self, texts: &[&str]) -> Result<Vec<Vec<f32>>, EmbedError> {
+            self.hold();
+            Ok(vec![vec![1.0, 0.0]; texts.len()])
+        }
+    }
+
+    impl ModelProvider for RemoteFake {
+        fn fingerprint(&self, _: &Settings) -> Result<ModelFingerprint, EmbedError> {
+            Ok(self.fingerprint.clone())
+        }
+        fn load(&self, _: &Settings) -> Result<Box<dyn Embedder + Send>, EmbedError> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    fn remote_fake(released: bool) -> (RemoteFake, Settings) {
+        let fake = RemoteFake {
+            fingerprint: remote_fingerprint("remote", "m"),
+            running: Arc::default(),
+            calls: Arc::default(),
+            release: Arc::new(std::sync::atomic::AtomicBool::new(released)),
+        };
+        let mut config = settings();
+        config.embed.source = ModelSource::Remote;
+        (fake, config)
+    }
+
+    #[test]
+    fn remote_queries_run_together_and_do_not_wait_for_an_indexing_batch() {
+        let (fake, config) = remote_fake(false);
+        let models = Models::new(Arc::new(fake.clone()));
+        let mut embedder = models.embedder(&config).unwrap();
+        embedder.prepare().unwrap();
+        assert_eq!(Embedder::fingerprint(&embedder).dim, 2);
+
+        let mut indexer = embedder.clone();
+        let batch = std::thread::spawn(move || indexer.embed(&["документ"]).unwrap());
+        wait_until(|| fake.running.load(Ordering::SeqCst) == 1);
+        let queries: Vec<_> = (0..REMOTE_QUERIES + 1)
+            .map(|number| {
+                let mut query = embedder.clone();
+                std::thread::spawn(move || query.embed_query(&format!("запрос {number}")).unwrap())
+            })
+            .collect();
+        // Пачка и REMOTE_QUERIES запросов идут сразу, лишний запрос ждёт места.
+        wait_until(|| fake.running.load(Ordering::SeqCst) == 1 + REMOTE_QUERIES);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(fake.running.load(Ordering::SeqCst), 1 + REMOTE_QUERIES);
+        // Размерность известна и при занятой модели.
+        assert_eq!(models.embedder(&config).unwrap().fingerprint.dim, 2);
+
+        fake.release.store(true, Ordering::SeqCst);
+        batch.join().unwrap();
+        for query in queries {
+            assert_eq!(query.join().unwrap(), vec![1.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn a_repeated_remote_query_is_answered_from_memory() {
+        let (fake, config) = remote_fake(true);
+        let models = Models::new(Arc::new(fake.clone()));
+        for text in ["а", "б", "а"] {
+            let mut query = models.embedder(&config).unwrap();
+            assert_eq!(query.embed_query(text).unwrap(), vec![1.0, 0.0]);
+        }
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 2);
+        let mut query = models.embedder(&config).unwrap();
+        for number in 0..RECENT_QUERIES {
+            query.embed_query(&number.to_string()).unwrap();
+        }
+        query.embed_query("а").unwrap();
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 3 + RECENT_QUERIES);
     }
 
     #[test]

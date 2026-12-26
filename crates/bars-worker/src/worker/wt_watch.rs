@@ -146,9 +146,10 @@ impl Inner {
         }
     }
 
-    /// Файлы вида изменились (слежение — `Watch`, окно — `Edit`). Существующие `.md` ждут паузы
-    /// Т-41 в очереди документов с ключом `(владелец, имя, путь)`; пропавшие документы пауза не
-    /// держит; изменение папки неизвестного содержимого — сверка всего вида. Дельты нет — ничего.
+    /// Файлы вида изменились (слежение — `Watch`, окно — `Edit`). Существующие файлы ждут паузы
+    /// Т-41 в очереди документов с ключом `(владелец, имя, путь)`; пропавшие пути и папки пауза не
+    /// держит: сверка пути охватывает и всё под ним. Всего вида здесь не сверяем — такая сверка
+    /// забрала бы документы, ждущие паузы. Дельты нет — ничего.
     pub(super) fn touch_worktree_files(
         self: &Arc<Self>,
         key: &DeltaKey,
@@ -169,7 +170,6 @@ impl Inner {
         let pause = self.edit_pause(&key.0);
         let target = DocTarget::worktree(&key.0, &key.1);
         let now = Instant::now();
-        let mut whole = false;
         let mut touched = false;
         {
             let mut docs = lock(&self.docs);
@@ -181,23 +181,15 @@ impl Inner {
                 if nested::is_excluded(&relative, &excluded) {
                     continue;
                 }
-                if file.is_file() {
-                    docs.touch(&target, &relative, source, pause, now);
-                    touched = true;
-                } else if Path::new(&relative)
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-                {
-                    // Удалённый документ: паузы не нужно, сверка уберёт его из дельты.
-                    docs.touch(&target, &relative, source, Duration::ZERO, now);
-                    touched = true;
+                // Удалённому документу, временному файлу и папке пауза не нужна.
+                let wait = if file.is_file() {
+                    pause
                 } else {
-                    whole = true;
-                }
+                    Duration::ZERO
+                };
+                docs.touch(&target, &relative, source, wait, now);
+                touched = true;
             }
-        }
-        if whole {
-            self.request_delta(&key.0, &key.1, source.priority(), None);
         }
         if touched {
             self.submit_worktree_docs(&key.0, &key.1);

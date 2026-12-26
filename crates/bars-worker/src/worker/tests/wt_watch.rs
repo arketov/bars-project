@@ -155,6 +155,27 @@ async fn edit_from_the_window_resyncs_the_path() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_path_does_not_sync_a_document_that_waits_the_pause() {
+    let env = Env::new();
+    let (main, work) = repo_with_worktree(&env);
+    let worker = started(&env, Duration::from_secs(60));
+    worker.register(&main).unwrap();
+    idle(&worker).await;
+    built(&worker, &main).await;
+    fs::write(work.join("docs/a.md"), EDITED).unwrap();
+    worker.edit_worktree_files(&main, "feat-x", vec![work.join("docs/a.md")]);
+    // Временный файл уже переименован: сверяется только его путь, а не весь вид.
+    worker.edit_worktree_files(&main, "feat-x", vec![work.join("docs/a.md.tmp")]);
+    wait_until("сверка пути прошла", || {
+        lock(&worker.inner.deltas).idle()
+    })
+    .await;
+    assert_eq!(delta_documents(&worker, &main), 0);
+    assert_eq!(lock(&worker.inner.docs).counts(target(&main)).waiting, 1);
+    worker.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn owner_edit_missing_in_worktree_does_not_change_view() {
     let env = Env::new();
     let (main, work) = repo_with_worktree(&env);

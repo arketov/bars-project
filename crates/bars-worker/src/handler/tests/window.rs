@@ -310,6 +310,43 @@ async fn project_rename_updates_tools_without_changing_path_or_index() {
     env.worker.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_modules_are_cached_until_the_index_changes() {
+    use bars_protocol::{ProjectsOutput, ProjectsParams};
+    let env = Window::new();
+    let project = env.project("modules", "docs");
+    env.worker.register(&project).unwrap();
+    env.idle().await;
+    let list = || Call::Projects(ProjectsParams::default());
+    let first: ProjectsOutput = env.call(list()).await;
+    assert!(!first.projects[0].modules.is_empty());
+    // Первое чтение могло само создать `-wal`: со второго отметка файлов уже постоянна.
+    let _: ProjectsOutput = env.call(list()).await;
+    for (_, modules) in env.handler.modules_cache.lock().unwrap().values_mut() {
+        modules.clear();
+    }
+    let cached: ProjectsOutput = env.call(list()).await;
+    assert!(cached.projects[0].modules.is_empty(), "ответ взят из кэша");
+
+    fs::create_dir_all(project.join("docs/new")).unwrap();
+    fs::write(project.join("docs/new/b.md"), "# Бета\n\nТекст.\n").unwrap();
+    env.worker.register(&project).unwrap();
+    env.idle().await;
+    let updated: ProjectsOutput = env.call(list()).await;
+    assert!(
+        updated.projects[0]
+            .modules
+            .iter()
+            .any(|module| module.name == "new"),
+        "запись в индекс сбрасывает кэш"
+    );
+
+    env.worker.unregister(&project.to_string_lossy()).unwrap();
+    let _: ProjectsOutput = env.call(list()).await;
+    assert!(env.handler.modules_cache.lock().unwrap().is_empty());
+    env.worker.shutdown().await;
+}
+
 struct Window {
     home: TempDir,
     projects: TempDir,

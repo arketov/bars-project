@@ -232,6 +232,14 @@ pub fn search_with_links(
     )
 }
 
+/// Отображает в память файлы источников вида (`Index::map_for_search`).
+pub(super) fn map_view(view: &IndexView<'_>) {
+    view.owner().map_for_search();
+    if let Some(delta) = view.delta() {
+        delta.map_for_search();
+    }
+}
+
 /// То же по виду: один источник (обычный поиск) или индекс владельца с дельтой worktree. По виду
 /// из двух источников кандидаты сливаются до rerank, `f` нормируется внутри базы, `l` и
 /// расширение связями не считаются (индекса ссылок и графа у вида нет).
@@ -252,6 +260,7 @@ pub fn search_in_view(
     } else {
         (expansion, links)
     };
+    map_view(view);
     // FTS открывает служебные таблицы лениво: смена схемы между чтениями ломает xConnect.
     // Сохраняем транзакцию вызывающего кода, если поиск уже работает в его снимке.
     let _snapshot = if index.conn().is_autocommit() {
@@ -519,13 +528,15 @@ fn gather(
             .take(candidates)
             .collect();
         // Косинус добавленных кандидатов считается принудительно, исходная область сохраняется.
-        let scores = view.cosines(scope, query_vector, 0, &additional, &[])?;
-        additional.retain(|id| scores.contains_key(id));
-        view.retain(&plan.filter, &mut additional)?;
-        cosines.extend(scores);
-        for id in additional {
-            if seen.insert(id) {
-                pool.push(id);
+        if !additional.is_empty() {
+            let scores = view.cosines(scope, query_vector, 0, &additional, &[])?;
+            additional.retain(|id| scores.contains_key(id));
+            view.retain(&plan.filter, &mut additional)?;
+            cosines.extend(scores);
+            for id in additional {
+                if seen.insert(id) {
+                    pool.push(id);
+                }
             }
         }
     }
@@ -1129,6 +1140,9 @@ fn unknown_module(catalog: &dyn Catalog, module: &str) -> Result<String, SearchE
 pub(super) struct Scope {
     clause: String,
     params: Vec<Value>,
+    /// Область сужена модулями, файлами или путями: косинус идёт от отобранных чанков. Исключение
+    /// документа или путей дельты узкой её не делает.
+    narrow: bool,
 }
 
 impl Scope {
@@ -1146,6 +1160,7 @@ impl Scope {
                 self.clause
             ),
             params: self.params.clone(),
+            narrow: self.narrow,
         }
     }
 
@@ -1240,7 +1255,11 @@ impl Scope {
                 params.push(Value::from(format!("{}/%", escape_like(&prefix))));
             }
         }
-        Ok(Self { clause, params })
+        Ok(Self {
+            clause,
+            narrow: !params.is_empty(),
+            params,
+        })
     }
 
     fn chunk_count(&self, index: &Index) -> Result<i64, SearchError> {
@@ -1287,8 +1306,37 @@ impl Scope {
         Ok(rows)
     }
 
-    /// Косинусная близость запроса ко всем чанкам области: точный перебор. Векторы в индексе и
-    /// вектор запроса нормализованы, поэтому близость — скалярное произведение.
+    /// SQL прохода по векторам области. `only` > 0 — проход только по стольким названным чанкам.
+    fn cosines_sql(&self, only: usize) -> String {
+        // Random BLOB lookups reread overflow pages; a full search streams vectors once.
+        // Scoped requests keep their selective lookup instead of scanning unrelated vectors.
+        const SELECTIVE: &str = "SELECT c.id, v.vector
+             FROM chunks c JOIN documents d ON d.id = c.document_id
+             JOIN vectors v ON v.embed_hash = c.embed_hash";
+        const STREAMED: &str = "SELECT c.id, v.vector
+             FROM vectors v CROSS JOIN chunks c ON c.embed_hash = v.embed_hash";
+        if only > 0 {
+            format!(
+                "{SELECTIVE} WHERE ({}) AND c.id IN ({})",
+                self.clause,
+                placeholders(only)
+            )
+        } else if self.narrow {
+            format!("{SELECTIVE} WHERE {}", self.clause)
+        } else if self.clause == "1" {
+            // Весь проект без исключений: документы не нужны, чанки отдаёт `chunks_embed_hash`.
+            STREAMED.to_string()
+        } else {
+            format!(
+                "{STREAMED} CROSS JOIN documents d ON d.id = c.document_id WHERE {}",
+                self.clause
+            )
+        }
+    }
+
+    /// Косинусная близость запроса к чанкам области: точный перебор, при `candidates` = 0 — только
+    /// чанки `text` и `exact`. Векторы в индексе и вектор запроса нормализованы, поэтому близость —
+    /// скалярное произведение.
     pub(super) fn cosines(
         &self,
         index: &Index,
@@ -1297,23 +1345,19 @@ impl Scope {
         text: &[i64],
         exact: &[i64],
     ) -> Result<HashMap<i64, f32>, SearchError> {
-        // Random BLOB lookups reread overflow pages; a full search streams vectors once.
-        // Scoped requests keep their selective lookup instead of scanning unrelated vectors.
-        let from = if self.params.is_empty() {
-            "vectors v CROSS JOIN chunks c ON c.embed_hash = v.embed_hash
-             CROSS JOIN documents d ON d.id = c.document_id"
+        // Без кандидатов (расширение пула) читаются только названные чанки.
+        let only: Vec<i64> = if candidates == 0 {
+            text.iter().chain(exact).copied().collect()
         } else {
-            "chunks c JOIN documents d ON d.id = c.document_id
-             JOIN vectors v ON v.embed_hash = c.embed_hash"
+            Vec::new()
         };
-        let sql = format!(
-            "SELECT c.id, v.vector
-             FROM {from}
-             WHERE {}",
-            self.clause
-        );
-        let mut statement = index.conn().prepare(&sql)?;
-        let mut rows = statement.query(params_from_iter(&self.params))?;
+        if candidates == 0 && only.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut params = self.params.clone();
+        params.extend(only.iter().map(|id| Value::Integer(*id)));
+        let mut statement = index.conn().prepare(&self.cosines_sql(only.len()))?;
+        let mut rows = statement.query(params_from_iter(params))?;
         let mut scores = VectorTop::new(candidates, text.iter().chain(exact).copied());
         while let Some(row) = rows.next()? {
             let id: i64 = row.get(0)?;

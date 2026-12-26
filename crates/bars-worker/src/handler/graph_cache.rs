@@ -13,11 +13,15 @@ use tokio::sync::RwLock;
 
 const RETAINED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_PROJECTS: usize = 8;
+/// Набор проекта, который клиент не читал дольше этого, освобождается.
+const IDLE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Default)]
 pub(crate) struct GraphCache {
     slots: Mutex<BTreeMap<PathBuf, Arc<Slot>>>,
     clock: AtomicU64,
+    /// Последнее чтение проекта клиентом; прогрев и проверка его не продлевают.
+    reads: Mutex<BTreeMap<PathBuf, Instant>>,
 }
 
 #[derive(Default)]
@@ -78,15 +82,92 @@ pub(super) fn check(deadline: Instant) -> Result<(), GraphError> {
 
 impl GraphCache {
     pub(crate) fn clear(&self) {
-        self.slots.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        // Наборы освобождаются уже без замка кэша.
+        let removed = std::mem::take(&mut *self.slots.lock().unwrap_or_else(|e| e.into_inner()));
+        drop(removed);
     }
     pub(crate) fn remove(&self, project: &Path) {
-        self.slots
+        self.reads
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(project);
+        let removed = self
+            .slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(project);
+        drop(removed);
     }
+    /// Чтение клиентом: набор остаётся в кэше, пока проект читают.
     pub(crate) fn load(
+        &self,
+        project: &Path,
+        gate: &Arc<RwLock<()>>,
+        deadline: Instant,
+    ) -> Result<Arc<Dataset>, GraphError> {
+        check(deadline)?;
+        self.reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(project.to_path_buf(), Instant::now());
+        self.retain(project, gate, deadline)
+    }
+
+    /// Прогрев опубликованного снимка — только проекта, который клиент читал недавно.
+    pub(crate) fn prewarm(
+        &self,
+        project: &Path,
+        gate: &Arc<RwLock<()>>,
+        deadline: Instant,
+    ) -> Result<(), GraphError> {
+        if self.read_recently(project) {
+            self.retain(project, gate, deadline)?;
+        }
+        Ok(())
+    }
+
+    /// Проверяет, что опубликованный набор читается; набор непрочитанного проекта не удерживается.
+    pub(crate) fn verify(
+        &self,
+        project: &Path,
+        gate: &Arc<RwLock<()>>,
+        deadline: Instant,
+    ) -> Result<(), GraphError> {
+        if self.read_recently(project) {
+            self.retain(project, gate, deadline)?;
+        } else {
+            check(deadline)?;
+            self.load_slot(&Slot::default(), project, gate, deadline)?;
+        }
+        Ok(())
+    }
+
+    /// Освобождает наборы проектов, не читавшихся дольше `IDLE`; вызывается периодически.
+    pub(crate) fn evict_idle(&self, now: Instant) {
+        let removed: Vec<Arc<Slot>> = {
+            let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+            reads.retain(|_, at| now.saturating_duration_since(*at) < IDLE);
+            let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            let idle: Vec<PathBuf> = slots
+                .iter()
+                .filter(|(p, s)| Arc::strong_count(s) == 1 && !reads.contains_key(*p))
+                .map(|(p, _)| p.clone())
+                .collect();
+            idle.iter().filter_map(|p| slots.remove(p)).collect()
+        };
+        drop(removed);
+    }
+
+    fn read_recently(&self, project: &Path) -> bool {
+        self.reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .is_some_and(|at| at.elapsed() < IDLE)
+    }
+
+    fn retain(
         &self,
         project: &Path,
         gate: &Arc<RwLock<()>>,
@@ -169,6 +250,8 @@ impl GraphCache {
     }
 
     fn trim(&self) {
+        // Объявлен до замка: вытесненные наборы освобождаются после него.
+        let mut removed = Vec::new();
         let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         while slots.len() > MAX_PROJECTS
             || slots
@@ -186,7 +269,7 @@ impl GraphCache {
             else {
                 break;
             };
-            slots.remove(&oldest);
+            removed.extend(slots.remove(&oldest));
         }
     }
 }
@@ -392,6 +475,28 @@ mod tests {
                 .unwrap()
                 .contains_key(Path::new("active"))
         );
+    }
+
+    #[test]
+    fn only_client_reads_keep_a_snapshot_resident() {
+        let project = tempfile::tempdir().unwrap();
+        drop(fixture(project.path(), "# A\n\nТекст."));
+        let cache = GraphCache::default();
+        let gate = Arc::new(RwLock::new(()));
+        let deadline = || Instant::now() + Duration::from_secs(5);
+        // Непрочитанный проект не прогревается, а проверка его набор не удерживает.
+        cache.prewarm(project.path(), &gate, deadline()).unwrap();
+        cache.verify(project.path(), &gate, deadline()).unwrap();
+        assert!(cache.slots.lock().unwrap().is_empty());
+        let first = load(&cache, project.path(), &gate);
+        cache.prewarm(project.path(), &gate, deadline()).unwrap();
+        cache.evict_idle(Instant::now());
+        assert!(Arc::ptr_eq(&first, &load(&cache, project.path(), &gate)));
+        cache.evict_idle(Instant::now() + IDLE);
+        assert!(cache.slots.lock().unwrap().is_empty());
+        assert_eq!(Arc::strong_count(&first), 1);
+        cache.prewarm(project.path(), &gate, deadline()).unwrap();
+        assert!(cache.slots.lock().unwrap().is_empty());
     }
 
     #[test]

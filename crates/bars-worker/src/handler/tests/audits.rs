@@ -384,12 +384,20 @@ async fn schedule_validates_modes_and_on_change_runs_only_after_changes() {
     let first = env.finished(&root, "broken_links").await;
     assert_eq!(first.total, 1);
     // Без правок в документации следующая проверка вид не запускает.
+    env.handler.stamp_checks.lock().unwrap().clear();
     env.handler.audit_schedule_tick().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let same = env.summary(&root, "broken_links").await;
     assert_eq!(same.result_run_id, first.result_run_id);
-    // После правки — запускает.
+    // После правки — запускает. Без слежения документацию обходят не чаще раза в десять минут.
     fs::write(root.join("docs/a.md"), "# Альфа\n\n[[нет]] и [[ещё нет]]\n").unwrap();
+    assert!(!env.worker.status(&root).unwrap().watching);
+    env.handler.audit_schedule_tick().await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let throttled = env.summary(&root, "broken_links").await;
+    assert_eq!(throttled.result_run_id, first.result_run_id);
+    // Срок прошёл (отметка времени забыта, как после перезапуска).
+    env.handler.stamp_checks.lock().unwrap().clear();
     env.handler.audit_schedule_tick().await;
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -407,6 +415,21 @@ async fn schedule_validates_modes_and_on_change_runs_only_after_changes() {
         .await
         .unwrap();
     env.worker.shutdown().await;
+}
+
+#[test]
+fn unwatched_documentation_is_walked_once_in_ten_minutes() {
+    use crate::handler::audits::{StampChecks, take_stamp_turn};
+    let checks = StampChecks::default();
+    let project = Path::new("proj");
+    let start = Instant::now();
+    let after = |seconds: u64| start + Duration::from_secs(seconds);
+    assert!(take_stamp_turn(&checks, project, false, start));
+    assert!(!take_stamp_turn(&checks, project, false, after(599)));
+    assert!(take_stamp_turn(&checks, project, false, after(600)));
+    // Со слежением — каждая проверка, отсчёт идёт от неё.
+    assert!(take_stamp_turn(&checks, project, true, after(660)));
+    assert!(!take_stamp_turn(&checks, project, false, after(720)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

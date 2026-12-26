@@ -620,6 +620,87 @@ fn streamed_cosines_keep_shared_vectors_and_skip_missing_and_orphan_vectors() {
 }
 
 #[test]
+fn only_real_scopes_are_narrow_and_excluding_a_document_keeps_the_streamed_pass() {
+    let (_dir, index, _) = project();
+    let mut all = Scope::build(&index, &request("поиск")).unwrap();
+    assert!(!all.narrow);
+    assert!(!all.cosines_sql(0).contains("documents"));
+    assert!(!all.excluding_wt().narrow);
+    all.exclude_path("docs/root.md");
+    assert!(!all.narrow);
+    assert!(
+        all.cosines_sql(0)
+            .contains("FROM vectors v CROSS JOIN chunks c")
+    );
+    assert!(all.cosines_sql(0).contains("CROSS JOIN documents d"));
+
+    let mut by_module = request("поиск");
+    by_module.modules = vec!["search".into()];
+    let mut by_file = request("поиск");
+    by_file.files = vec!["root.md".into()];
+    let mut by_prefix = request("поиск");
+    by_prefix.paths = vec!["docs/search".into()];
+    let operator = vec!["docs/search".to_string()];
+    for mut scope in [
+        Scope::build(&index, &by_module).unwrap(),
+        Scope::build(&index, &by_file).unwrap(),
+        Scope::build(&index, &by_prefix).unwrap(),
+        Scope::build_with_paths(&index, &request("поиск"), &operator).unwrap(),
+    ] {
+        scope.exclude_path("docs/root.md");
+        assert!(scope.narrow);
+        assert!(scope.excluding_wt().narrow);
+        assert!(
+            scope
+                .cosines_sql(0)
+                .contains("FROM chunks c JOIN documents d")
+        );
+    }
+}
+
+#[test]
+fn restricted_cosines_return_only_named_chunks_of_the_scope() {
+    let (_dir, index, _) = project();
+    let query = vec![0.125_f32; DIM];
+    let all = Scope::build(&index, &request("поиск"))
+        .unwrap()
+        .cosines(&index, &query, 100, &[], &[])
+        .unwrap();
+    let ids: Vec<i64> = all.keys().copied().collect();
+    let mut scoped = request("поиск");
+    scoped.modules = vec!["search".into()];
+    let scope = Scope::build(&index, &scoped).unwrap();
+    let inside = scope.cosines(&index, &query, 100, &[], &[]).unwrap();
+    assert_eq!(inside.len(), 2);
+    assert_eq!(scope.cosines(&index, &query, 0, &ids, &[]).unwrap(), inside);
+    let one = *inside.keys().next().unwrap();
+    let named = scope.cosines(&index, &query, 0, &[], &[one]).unwrap();
+    assert_eq!(named, HashMap::from([(one, inside[&one])]));
+    assert!(
+        scope
+            .cosines(&index, &query, 0, &[], &[])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn search_maps_the_index_into_memory_and_plain_reading_does_not() {
+    let (dir, index, mut embedder) = project();
+    drop(index);
+    let reader = Index::open_read_only(&dir.path().join("index.sqlite")).unwrap();
+    let mapped = |index: &Index| {
+        index
+            .conn()
+            .query_row("PRAGMA mmap_size", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(mapped(&reader), 0);
+    run(&reader, &mut embedder, &request("поиск")).unwrap();
+    assert_eq!(mapped(&reader), 268_435_456);
+}
+
+#[test]
 fn exact_identifier_is_found_first() {
     let (_dir, index, mut embedder) = project();
 

@@ -28,6 +28,7 @@ const items = () => Array.from(document.querySelectorAll<HTMLElement>('[data-tes
 beforeEach(() => {
   api.call.mockImplementation(async (method: string) => {
     if (method === "tree") return { docs_root: "docs", documents: docs };
+    if (method === "status") return { worktrees: [quorum, avatar] };
     if (method === "search") return { results: [], applied: { results: 5, candidates: 5, rerank_candidates: 0, min_score: 0, score_kind: "none", clamped: false }, indexing: false, pending: 0 };
     return { accepted: true };
   });
@@ -135,7 +136,7 @@ it("worktree: заглушка до ответа, «пусто» после пу
   folder()!.querySelector<HTMLButtonElement>(".head .caret")!.click(); flushSync();
   let answer!: (value: unknown) => void;
   api.treeRead.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
-  api.call.mockImplementation(async (method: string) => method === "tree" ? { docs_root: "docs", documents: [] } : { accepted: true });
+  api.call.mockImplementation(async (method: string) => method === "tree" ? { docs_root: "docs", documents: [] } : method === "status" ? { worktrees: [quorum, avatar] } : { accepted: true });
   items()[0].querySelector<HTMLButtonElement>(".caret")!.click(); await settle();
   expect(items()[0].querySelector(".skeleton")).not.toBeNull();
   expect(items()[0].textContent).not.toContain("пока ничего нет");
@@ -177,7 +178,7 @@ it("снятая последняя галочка в worktree возвраща�
 
 it("документ, которого нет в основном checkout, рисуется в дереве worktree без ошибки", async () => {
   const own = [...docs, { path: "docs/features/new.md", module: "features", title: "Новый", chunks: 1 }];
-  api.call.mockImplementation(async (method: string) => method === "tree" ? { docs_root: "docs", documents: own } : { accepted: true });
+  api.call.mockImplementation(async (method: string) => method === "tree" ? { docs_root: "docs", documents: own } : method === "status" ? { worktrees: [quorum, avatar] } : { accepted: true });
   api.treeRead.mockResolvedValue({ status: "ok", docs_root: "docs", revision: "w", dirs: [], files: own.map((d) => ({ path: d.path, size: 1, modified: 1 })), problems: [] });
   folder()!.querySelector<HTMLButtonElement>(".head .caret")!.click(); flushSync();
   items()[0].querySelector<HTMLButtonElement>(".caret")!.click(); await settle();

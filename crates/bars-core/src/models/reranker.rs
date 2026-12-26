@@ -8,6 +8,11 @@ pub trait Reranker {
     fn execution(&self) -> super::ExecutionInfo {
         super::ExecutionInfo::default()
     }
+    /// Независимая копия для одновременных обращений; есть только у удалённой модели.
+    fn fork(&self) -> Option<Box<dyn Reranker + Send>> {
+        None
+    }
+
     /// Оценки документов в том же порядке, каждая от 0 до 1 (`docs/features/settings/settings.md`): модель,
     /// которая отдаёт сырой логит, пропускает его через сигмоиду сама.
     fn rerank(&mut self, query: &str, documents: &[&str]) -> Result<Vec<f32>, RerankError>;

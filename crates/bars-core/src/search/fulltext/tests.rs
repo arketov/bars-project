@@ -268,3 +268,78 @@ fn f_signal_divides_by_the_best_listed_score_and_scores_outsiders_by_rowid() {
     let none = f_signal(index.conn(), &expression, &[], &[best]).unwrap();
     assert_eq!(none[&best], 0.0);
 }
+
+/// Шаг плана запроса по виртуальной таблице FTS5.
+fn fts_step(index: &Index, sql: &str) -> String {
+    let mut statement = index
+        .conn()
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    let params = vec!["zebra"; statement.parameter_count()];
+    let steps: Vec<String> = statement
+        .query_map(rusqlite::params_from_iter(params), |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    steps
+        .into_iter()
+        .find(|step| step.contains("VIRTUAL TABLE"))
+        .unwrap()
+}
+
+#[test]
+fn outsiders_query_does_not_push_rowid_into_the_fts_table() {
+    let (_dir, index) = index_with(&[("docs/a.md", "Зебры", "# Зебры\n\nzebra\n")]);
+    let sql = outsiders_sql(2);
+    let old = sql.replace("+rowid IN", "rowid IN");
+    assert_ne!(sql, old);
+    let (plan, pushed) = (fts_step(&index, &sql), fts_step(&index, &old));
+    assert_ne!(plan, pushed);
+    // `=` в строке индекса FTS5 — условие на `rowid`, отданное виртуальной таблице.
+    assert!(pushed.contains('='), "{pushed}");
+    assert!(!plan.contains('='), "{plan}");
+}
+
+#[test]
+fn outsiders_scores_equal_those_of_the_pushed_rowid_form() {
+    let (_dir, index) = index_with(&[
+        ("docs/a.md", "Зебры", "# Зебры\n\nzebra zebra zebra рядом\n"),
+        (
+            "docs/b.md",
+            "Прочее",
+            "# Прочее\n\nодна zebra здесь и жираф\n",
+        ),
+        ("docs/c.md", "Жираф", "# Жираф\n\nжираф без полосатых\n"),
+        ("docs/d.md", "Пусто", "# Пусто\n\nничего подходящего\n"),
+    ]);
+    let expression = fts_query("zebra жираф").unwrap().all;
+    let ids: Vec<i64> = {
+        let mut statement = index
+            .conn()
+            .prepare("SELECT id FROM chunks ORDER BY id")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let scores = |sql: &str| {
+        let mut params = vec![Value::from(expression.clone())];
+        params.extend(ids.iter().map(|id| Value::Integer(*id)));
+        let mut statement = index.conn().prepare(sql).unwrap();
+        let mut rows: Vec<(i64, u64)> = statement
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                Ok((row.get(0)?, row.get::<_, f64>(1)?.to_bits()))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort_unstable();
+        rows
+    };
+    let sql = outsiders_sql(ids.len());
+    let found = scores(&sql);
+    assert_eq!(found.len(), 3);
+    assert_eq!(found, scores(&sql.replace("+rowid IN", "rowid IN")));
+}

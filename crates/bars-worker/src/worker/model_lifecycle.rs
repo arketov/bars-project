@@ -70,6 +70,8 @@ impl Inner {
                         Err(_) => (true, policy),
                     };
                 inner.models.release_idle(enabled, idle.embed, idle.rerank);
+                // Тот же тик освобождает давно не читанные наборы графа.
+                inner.graph_cache.evict_idle(std::time::Instant::now());
             })
             .await
             .is_err()

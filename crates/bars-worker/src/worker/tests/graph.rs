@@ -555,6 +555,54 @@ async fn graph_late_cancel_with_new_file_error_does_not_restart_same_inputs() {
     worker.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn graph_build_waits_for_calculation_turn_without_holding_project_lock() {
+    let env = Env::new();
+    let project = env.project("graph-turn", &[("a.md", "# A\n\nТ-1 зависит от Т-2.")]);
+    let worker = env.start();
+    worker.register(&project).unwrap();
+    idle(&worker).await;
+    quiet(&worker, &project);
+    let turn = worker
+        .inner
+        .graph_turn
+        .clone()
+        .acquire_owned()
+        .await
+        .unwrap();
+    worker.graph_build(&project).await.unwrap();
+    wait_until("очередь на расчёт", || {
+        worker.graph_job_queued(&project)
+    })
+    .await;
+    assert!(!worker.is_idle(), "ожидание очереди — работа");
+    let gate = lock(&worker.inner.projects)[&project].job_gate.clone();
+    assert!(gate.try_lock_owned().is_ok(), "замок задания свободен");
+    drop(turn);
+    graph_idle(&worker, &project).await;
+
+    // Остановка не ждёт очереди.
+    let turn = worker
+        .inner
+        .graph_turn
+        .clone()
+        .acquire_owned()
+        .await
+        .unwrap();
+    let job = worker.graph_build(&project).await.unwrap();
+    wait_until("очередь на расчёт", || {
+        worker.graph_job_queued(&project)
+    })
+    .await;
+    worker.graph_cancel(&project, &job.job_id).unwrap();
+    graph_idle(&worker, &project).await;
+    let index = Index::open(&index_path(&project), Journal::Wal).unwrap();
+    assert!(store::status(index.conn()).unwrap().paused);
+    drop(index);
+    drop(turn);
+    worker.shutdown().await;
+}
+
 fn read_revision(project: &Path) -> i64 {
     let index = Index::open_read_only(&index_path(project)).unwrap();
     index

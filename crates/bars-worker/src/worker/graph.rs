@@ -2,6 +2,7 @@ use super::*;
 use bars_core::graph::{BuildLayer, GraphError, LayerState, store};
 use bars_core::storage::{Compatibility, Index, Journal, index_path};
 use std::time::Instant;
+use tokio::sync::OwnedSemaphorePermit;
 
 mod inputs;
 
@@ -22,6 +23,10 @@ pub(super) struct GraphJob {
     first: bool,
     /// Задание ждёт тишины или предела частоты, не держа замков: это не работа.
     quiet: bool,
+    /// Задание ждёт своей очереди на расчёт: в статусе оно в очереди, но это работа.
+    waiting_turn: bool,
+    /// К заданию, ждущему очереди, присоединилось явное построение: проход будет полным.
+    force: bool,
     #[cfg(test)]
     pub(super) finish_hook: Option<(Arc<Notify>, Arc<Notify>)>,
 }
@@ -146,9 +151,10 @@ impl Worker {
                     job.urgent = true;
                     job.wake.notify_one();
                 }
-                if !explicit || job.waiting_retry {
+                if !explicit || job.waiting_retry || job.waiting_turn {
                     job.pending = true;
                     job.resume |= resume;
+                    job.force |= explicit && job.waiting_turn;
                     if change.is_some() {
                         job.last_change = change;
                     }
@@ -174,6 +180,8 @@ impl Worker {
                     urgent,
                     first: true,
                     quiet: false,
+                    waiting_turn: false,
+                    force: false,
                     #[cfg(test)]
                     finish_hook: None,
                 },
@@ -192,6 +200,8 @@ impl Worker {
             let mut force = explicit;
             let mut layer = layer;
             let mut build_state = bars_core::graph::GraphBuildState::default();
+            // Расчёт графа идёт один на воркер: разрешение держится только между квантами подряд.
+            let mut turn: Option<OwnedSemaphorePermit> = None;
             loop {
                 if inner.stop.load(Ordering::Acquire) {
                     return;
@@ -200,14 +210,37 @@ impl Worker {
                 let update_waiting =
                     !inner.pause.is_paused() && lock(&inner.queue).get(&project).is_some();
                 if update_waiting {
+                    release_turn(&mut turn, &mut build_state);
                     inner.wake.notify_one();
                     tokio::time::sleep(Duration::from_millis(10)).await;
                     continue;
                 }
-                if !quiet_wait(&inner, &project, &wake).await {
-                    return;
+                // Паузу ждут только без разрешения. При нулевой задержке не ждут вовсе: иначе
+                // правка между двумя проверками паузы задержала бы очередь всех проектов.
+                if !start_delay(&inner, &project).is_zero() {
+                    release_turn(&mut turn, &mut build_state);
+                    if !quiet_wait(&inner, &project, &wake).await {
+                        return;
+                    }
                 }
-                let job_guard = job_gate.clone().lock_owned().await;
+                if turn.is_none() {
+                    match wait_turn(&inner, &project, &wake, &job_gate).await {
+                        Turn::Granted(permit) => {
+                            turn = Some(permit);
+                            // Пока шла очередь, могли прийти правки: условия проверяются заново.
+                            continue;
+                        }
+                        Turn::Cancelled => {}
+                        Turn::Gone => return,
+                    }
+                }
+                // Замок задания не ждут с разрешением: иначе встали бы графы всех проектов.
+                let Ok(job_guard) = job_gate.clone().try_lock_owned() else {
+                    release_turn(&mut turn, &mut build_state);
+                    drop(job_gate.lock().await);
+                    inner.wake.notify_one();
+                    continue;
+                };
                 if inner.stop.load(Ordering::Acquire)
                     || !lock(&inner.projects)
                         .get(&project)
@@ -233,6 +266,7 @@ impl Worker {
                     job.urgent = false;
                     job.quiet = false;
                     job.waiting_retry = false;
+                    force |= std::mem::take(&mut job.force);
                     (
                         job.cancel.clone(),
                         std::mem::take(&mut job.resume),
@@ -300,6 +334,9 @@ impl Worker {
                         (None, true, false)
                     }
                 };
+                if !continuing {
+                    release_turn(&mut turn, &mut build_state);
+                }
                 // Снятие задания и проверка сигнала — одна критическая секция.
                 {
                     let mut jobs = lock(&inner.graph_jobs);
@@ -368,6 +405,12 @@ impl Worker {
             .get(project)
             .map(|j| j.id.clone())
     }
+    /// Задание проекта ждёт своей очереди на расчёт.
+    pub(crate) fn graph_job_queued(&self, project: &Path) -> bool {
+        lock(&self.inner.graph_jobs)
+            .get(project)
+            .is_some_and(|j| j.waiting_turn)
+    }
 }
 /// Граф уже текущий: слои построены и свежи, задание не идёт. Ошибка чтения — не текущий.
 fn graph_is_current(project: &Path) -> bool {
@@ -431,6 +474,66 @@ async fn quiet_wait(inner: &Inner, project: &Path, wake: &Notify) -> bool {
             _ = tokio::time::sleep(delay.min(Duration::from_millis(100))) => {},
         }
     }
+}
+
+enum Turn {
+    Granted(OwnedSemaphorePermit),
+    /// Задание остановлено: расчёта не будет, остановка записывается без очереди.
+    Cancelled,
+    /// Воркер останавливается, задания или проекта нет.
+    Gone,
+}
+
+/// Ждёт очереди на расчёт, не держа замков.
+async fn wait_turn(
+    inner: &Inner,
+    project: &Path,
+    wake: &Notify,
+    job_gate: &Arc<tokio::sync::Mutex<()>>,
+) -> Turn {
+    // Одна и та же заявка на всё ожидание: место в очереди не теряется.
+    let acquire = inner.graph_turn.clone().acquire_owned();
+    tokio::pin!(acquire);
+    loop {
+        let registered = lock(&inner.projects)
+            .get(project)
+            .is_some_and(|r| !r.deleting && Arc::ptr_eq(&r.job_gate, job_gate));
+        if inner.stop.load(Ordering::Acquire) || !registered {
+            return Turn::Gone;
+        }
+        {
+            let mut jobs = lock(&inner.graph_jobs);
+            let Some(job) = jobs.get_mut(project) else {
+                return Turn::Gone;
+            };
+            job.waiting_turn = !job.cancel.load(Ordering::Acquire);
+            if !job.waiting_turn {
+                return Turn::Cancelled;
+            }
+            job.quiet = false;
+            job.waiting_retry = false;
+        }
+        tokio::select! {
+            permit = &mut acquire => {
+                if let Some(job) = lock(&inner.graph_jobs).get_mut(project) {
+                    job.waiting_turn = false;
+                }
+                return permit.map_or(Turn::Gone, Turn::Granted);
+            }
+            _ = wake.notified() => {},
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {},
+        }
+    }
+}
+
+/// Отдаёт очередь расчёта вместе с состоянием, удержанным между квантами: продолжение
+/// читает checkpoint с диска.
+fn release_turn(
+    turn: &mut Option<OwnedSemaphorePermit>,
+    state: &mut bars_core::graph::GraphBuildState,
+) {
+    *state = Default::default();
+    *turn = None;
 }
 
 struct Attempt<'a> {
@@ -515,7 +618,7 @@ impl Attempt<'_> {
             && inputs::get(&index, "auto_completed")?.as_deref() == Some(&key)
             && inner
                 .graph_cache
-                .load(
+                .verify(
                     project,
                     project_gate,
                     std::time::Instant::now() + Duration::from_secs(5),
@@ -580,7 +683,7 @@ impl Attempt<'_> {
                 // Прогрев опубликованного снимка отдельно от бюджета первого читателя.
                 if !stopped
                     && completed == key
-                    && let Err(error) = inner.graph_cache.load(
+                    && let Err(error) = inner.graph_cache.prewarm(
                         project,
                         project_gate,
                         std::time::Instant::now() + Duration::from_secs(5),

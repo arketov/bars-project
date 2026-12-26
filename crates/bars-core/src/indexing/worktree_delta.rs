@@ -270,7 +270,7 @@ pub struct SyncReport {
     pub owner_digest: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ViewEntry {
     size: u64,
     modified_ns: Option<i64>,
@@ -397,7 +397,7 @@ fn pass(
             ..Problem::default()
         }));
 
-    let mut known = read_wt_files(delta)?;
+    let known = read_wt_files(delta)?;
     let mut delta_documents: HashMap<String, StoredDocument> = delta
         .documents()?
         .into_iter()
@@ -478,10 +478,7 @@ fn pass(
         .cloned()
         .chain(gone.iter().cloned())
         .collect();
-    write_wt_files(delta, &view, &missing)?;
-    for path in &missing {
-        known.remove(path);
-    }
+    write_wt_files(delta, &known, &view, &missing)?;
 
     // Шаг 4: что отличается. Документ дельты, который больше не отличается или пропал, уходит.
     let mut to_write: Vec<String> = Vec::new();
@@ -571,7 +568,10 @@ fn pass(
         )?;
         report.written += 1;
     }
-    delta.remove_orphan_vectors()?;
+    // Осиротеть векторы могли только после записи или удаления документа.
+    if report.written + report.removed > 0 {
+        delta.remove_orphan_vectors()?;
+    }
     Ok(report)
 }
 
@@ -617,11 +617,24 @@ pub fn view_files(delta: &Index) -> Result<Vec<StoredDocument>, StorageError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Пишет только то, чем обход отличается от `known`: неизменный вид базу не трогает.
 fn write_wt_files(
     delta: &mut Index,
+    known: &HashMap<String, ViewEntry>,
     view: &HashMap<String, ViewEntry>,
     missing: &[String],
 ) -> Result<(), StorageError> {
+    let changed: Vec<(&String, &ViewEntry)> = view
+        .iter()
+        .filter(|(path, entry)| known.get(*path) != Some(*entry))
+        .collect();
+    let gone: Vec<&String> = missing
+        .iter()
+        .filter(|path| known.contains_key(*path))
+        .collect();
+    if changed.is_empty() && gone.is_empty() {
+        return Ok(());
+    }
     let tx = delta.conn_mut().transaction()?;
     {
         let mut upsert = tx.prepare_cached(
@@ -629,7 +642,7 @@ fn write_wt_files(
              ON CONFLICT(path) DO UPDATE SET size = excluded.size,
                  modified_ns = excluded.modified_ns, hash = excluded.hash",
         )?;
-        for (path, entry) in view {
+        for (path, entry) in changed {
             upsert.execute(rusqlite::params![
                 path,
                 entry.size as i64,
@@ -638,7 +651,7 @@ fn write_wt_files(
             ])?;
         }
         let mut delete = tx.prepare_cached("DELETE FROM wt_files WHERE path = ?1")?;
-        for path in missing {
+        for path in gone {
             delete.execute([path])?;
         }
     }

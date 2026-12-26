@@ -121,6 +121,17 @@ fn doc_key(project: &Path, file: &Path) -> Option<String> {
         .map(|parts| parts.join("/"))
 }
 
+/// Пары «владелец, корень вида» живых worktree в форме сравнения путей.
+type ViewRoots = Vec<(Vec<String>, Vec<String>)>;
+
+/// Тень вида worktree по списку в памяти: путь лежит в корне вида чужого worktree.
+fn is_view_shadow(views: &[(Vec<String>, Vec<String>)], path: &Path) -> bool {
+    let key = bars_core::worktree::path_key(path);
+    views
+        .iter()
+        .any(|(owner, root)| *owner != key && key.starts_with(root))
+}
+
 #[derive(Clone)]
 pub struct WorkerConfig {
     /// `~/.bars`: настройки, реестр, модели.
@@ -382,6 +393,8 @@ struct Inner {
     downloads: Mutex<HashSet<String>>,
     download_errors: Mutex<HashMap<String, ModelFailure>>,
     graph_jobs: Mutex<HashMap<PathBuf, graph::GraphJob>>,
+    /// Расчёт графа идёт один на воркер: он держит в памяти все векторы проекта.
+    graph_turn: Arc<Semaphore>,
     /// Начало последнего автоматического прохода графа проекта: предел частоты.
     graph_last_start: Mutex<HashMap<PathBuf, std::time::Instant>>,
     /// Сколько раз начинался новый проход графа (для проверок планировщика).
@@ -485,6 +498,7 @@ impl Worker {
             downloads: Mutex::new(HashSet::new()),
             download_errors: Mutex::new(HashMap::new()),
             graph_jobs: Mutex::new(HashMap::new()),
+            graph_turn: Arc::new(Semaphore::new(1)),
             graph_last_start: Mutex::new(HashMap::new()),
             #[cfg(test)]
             graph_passes: std::sync::atomic::AtomicUsize::new(0),
@@ -638,6 +652,11 @@ impl Worker {
         self.inner.refresh_nested();
         // Worktree нового проекта — до первой проверки: их папки не должны попасть в индекс.
         self.rediscover_worktrees(&canonical);
+        // `ensure_registrable` прочитал git: вид в памяти, накрывающий эту папку, устарел. Без
+        // обновления `projects` счёл бы только что зарегистрированную папку тенью.
+        if is_view_shadow(&self.view_roots(), &canonical) {
+            self.inner.discover_worktrees(None);
+        }
         // У нового самостоятельного проекта лениво хранится только то, что нашёл автопоиск: после
         // `set_standalone` состояние `Lazy` в `Runtime` снимает `activate`.
         self.inner.activate(&canonical, Priority::Explicit);
@@ -797,18 +816,10 @@ impl Worker {
             .collect()
     }
 
-    /// Путь, имя и состояние проектов в порядке регистрации, без единого обращения к диску:
-    /// для частого опроса. Состояние — по тому же правилу, что у [`Worker::projects`]. Тень вида
-    /// worktree узнаётся по списку worktree в памяти; записи без `Runtime`, кроме ленивых, тоже
-    /// пропускаются — `activate` не заводит его тени.
-    pub fn known_projects(&self) -> Vec<ProjectBrief> {
-        let entries: Vec<(PathBuf, String, bool)> = lock(&self.inner.registry)
-            .entries()
-            .iter()
-            .map(|entry| (entry.path.clone(), entry.display_name(), entry.lazy))
-            .collect();
-        // Пары «владелец, корень вида»: сравнение путей диска не читает.
-        let views: Vec<(Vec<String>, Vec<String>)> = lock(&self.inner.worktrees)
+    /// Пары «владелец, корень вида» живых worktree из памяти: сравнение путей диска не читает.
+    /// Обнаружение идёт ещё в [`Worker::start`], до первого вызова.
+    fn view_roots(&self) -> ViewRoots {
+        lock(&self.inner.worktrees)
             .iter()
             .flat_map(|(owner, list)| {
                 let owner = bars_core::worktree::path_key(owner);
@@ -819,18 +830,26 @@ impl Worker {
                     )
                 })
             })
+            .collect()
+    }
+
+    /// Путь, имя и состояние проектов в порядке регистрации, без единого обращения к диску:
+    /// для частого опроса. Состояние — по тому же правилу, что у [`Worker::projects`]. Тень вида
+    /// worktree узнаётся по списку worktree в памяти; записи без `Runtime`, кроме ленивых, тоже
+    /// пропускаются — `activate` не заводит его тени.
+    pub fn known_projects(&self) -> Vec<ProjectBrief> {
+        let entries: Vec<(PathBuf, String, bool)> = lock(&self.inner.registry)
+            .entries()
+            .iter()
+            .map(|entry| (entry.path.clone(), entry.display_name(), entry.lazy))
             .collect();
+        let views = self.view_roots();
         let projects = lock(&self.inner.projects);
         let scans = lock(&self.inner.scans);
         entries
             .into_iter()
-            .filter(|(path, _, _)| {
-                let key = bars_core::worktree::path_key(path);
-                // Тень с прежним `Runtime` (владелец появился позже) тоже не показывается.
-                !views
-                    .iter()
-                    .any(|(owner, root)| *owner != key && key.starts_with(root))
-            })
+            // Тень с прежним `Runtime` (владелец появился позже) тоже не показывается.
+            .filter(|(path, _, _)| !is_view_shadow(&views, path))
             .filter_map(|(path, name, lazy)| {
                 let state = if lazy {
                     ProjectState::Lazy
@@ -847,6 +866,7 @@ impl Worker {
 
     /// Все проекты реестра с состоянием, в порядке регистрации.
     pub fn projects(&self) -> Vec<ProjectSnapshot> {
+        let views = self.view_roots();
         // Предок и составное имя считаются по всему реестру под одной блокировкой.
         let entries: Vec<(ProjectEntry, bool, Option<PathBuf>, Option<String>)> = {
             let registry = lock(&self.inner.registry);
@@ -854,7 +874,7 @@ impl Worker {
                 .entries()
                 .iter()
                 // Тень вида worktree: её документы — в виде владельца, строки у неё нет.
-                .filter(|entry| !registry.is_shadow(&entry.path))
+                .filter(|entry| !is_view_shadow(&views, &entry.path))
                 .map(|entry| {
                     (
                         entry.clone(),

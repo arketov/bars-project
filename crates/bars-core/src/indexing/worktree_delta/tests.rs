@@ -236,6 +236,46 @@ fn one_section_edit_embeds_only_that_section() {
 }
 
 #[test]
+fn unchanged_sync_rewrites_no_rows_and_skips_orphan_cleanup() {
+    let fixture = fixture(&[
+        ("docs/a.md", doc("A", &["alpha"])),
+        ("docs/b.md", doc("B", &["beta"])),
+    ]);
+    let mut delta = open_delta(&fixture.owner, "wt").unwrap();
+    let mut model = FakeEmbedder::new("m");
+    run(&fixture, &mut delta, &mut model, SyncScope::All);
+    delta
+        .conn()
+        .execute_batch(
+            "CREATE TEMP TABLE touched(path TEXT);
+             CREATE TEMP TRIGGER wt_added AFTER INSERT ON wt_files
+                 BEGIN INSERT INTO touched VALUES (new.path); END;
+             CREATE TEMP TRIGGER wt_changed AFTER UPDATE ON wt_files
+                 BEGIN INSERT INTO touched VALUES (new.path); END;
+             INSERT INTO vectors(embed_hash, vector) VALUES ('orphan', x'00');",
+        )
+        .unwrap();
+    let touched = |delta: &Index| -> i64 {
+        delta
+            .conn()
+            .query_row("SELECT count(*) FROM touched", [], |row| row.get(0))
+            .unwrap()
+    };
+
+    run(&fixture, &mut delta, &mut model, SyncScope::All);
+    assert_eq!(touched(&delta), 0);
+    assert!(
+        delta.has_vector("orphan").unwrap(),
+        "без записи и удаления уборки нет"
+    );
+
+    write(&fixture.view, "docs/a.md", &doc("A", &["omega"]));
+    run(&fixture, &mut delta, &mut model, SyncScope::All);
+    assert_eq!(touched(&delta), 1);
+    assert!(!delta.has_vector("orphan").unwrap());
+}
+
+#[test]
 fn delta_hash_matches_indexer_hash() {
     // BOM и CRLF: хеш считается по тексту так же, как у индексатора, и вид совпадает с владельцем.
     let text = "\u{feff}# T\r\n\r\nтекст раздела\r\n".to_string();

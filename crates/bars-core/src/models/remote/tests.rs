@@ -391,16 +391,52 @@ fn answers_out_of_order_are_put_back_by_index() {
 }
 
 #[test]
-fn server_errors_are_retried_three_times_then_reported() {
+fn server_errors_are_retried_within_the_query_budget_then_reported() {
+    for (source, requests) in [("remote", 2), ("local-openai", 4)] {
+        let server = FakeServer::start(|_| Response::status(503, "перегрузка"));
+        let mut embedder =
+            HttpEmbedder::new(target(&server, source, false), 8).with_retry_pause(Duration::ZERO);
+        let error = embedder.embed_query("a").unwrap_err().to_string();
+        assert!(
+            error.contains("503") && error.contains("перегрузка"),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), requests, "{source}");
+    }
+}
+
+#[test]
+fn a_cancelled_search_does_not_wait_for_the_next_attempt() {
     let server = FakeServer::start(|_| Response::status(503, "перегрузка"));
-    let mut embedder =
-        HttpEmbedder::new(target(&server, "remote", false), 8).with_retry_pause(Duration::ZERO);
-    let error = embedder.embed_query("a").unwrap_err().to_string();
-    assert!(
-        error.contains("503") && error.contains("перегрузка"),
-        "{error}"
-    );
-    assert_eq!(server.requests().len(), 4, "первая попытка и три повтора");
+    let mut embedder = HttpEmbedder::new(target(&server, "remote", false), 8)
+        .with_retry_pause(Duration::from_secs(60));
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let _scope = crate::search::cancel_scope(cancelled);
+    assert!(embedder.embed_query("a").is_err());
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn only_remote_models_are_forked_and_forks_share_the_working_rerank_address() {
+    let server = rerank_server("/v1/rerank");
+    for source in ["local-openai", "ollama", "lmstudio", "tei"] {
+        assert!(
+            HttpEmbedder::new(target(&server, source, false), 8)
+                .fork()
+                .is_none()
+        );
+        assert!(
+            HttpReranker::new(target(&server, source, false))
+                .fork()
+                .is_none()
+        );
+    }
+    let reranker = HttpReranker::new(target(&server, "remote", false));
+    for _ in 0..2 {
+        reranker.fork().unwrap().rerank("q", &["a", "b"]).unwrap();
+    }
+    let paths: Vec<_> = server.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, ["/rerank", "/v1/rerank", "/v1/rerank"]);
 }
 
 #[test]
@@ -452,7 +488,7 @@ fn a_transient_failure_that_clears_up_is_not_an_error() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);
     let server = FakeServer::start(move |_| {
-        if counter.fetch_add(1, Ordering::SeqCst) < 2 {
+        if counter.fetch_add(1, Ordering::SeqCst) < 1 {
             Response::status(502, "bad gateway")
         } else {
             Response::ok(json!({"data": [{"index": 0, "embedding": [1.0, 2.0]}]}))
@@ -461,7 +497,7 @@ fn a_transient_failure_that_clears_up_is_not_an_error() {
     let mut embedder =
         HttpEmbedder::new(target(&server, "remote", false), 8).with_retry_pause(Duration::ZERO);
     assert_eq!(embedder.embed_query("a").unwrap(), vec![1.0, 2.0]);
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
